@@ -1,7 +1,8 @@
 import { PR5_COPY } from "./refusal";
 import { UNAVAILABLE_WHAT_FALLBACK_AR, UNAVAILABLE_WHY_FALLBACK_AR } from "./shownWords";
 import { neutralStageTitleAr } from "./cardParity";
-import { OWN_SOURCE_LABELS, PLATFORM_AR } from "./platformLabels";
+import { displayFamilyLabels, OWN_SOURCE_LABELS, PLATFORM_AR, platformFamilyKey, sourceDisplay, webSourceMetaOf } from "./platformLabels";
+import { loadTregCatalog } from "../treg/catalog";
 import { getValidatedAdditions } from "../treg/blockList";
 import { sampleCellText } from "./sampleLinks";
 import { AGENT_MAX_DELIVERED_ROWS, AGENT_REPLIES_PER_COMMENT_DEFAULT, AGENT_REPLIES_PER_COMMENT_MAX, AGENT_PEOPLE_PAGES_DEFAULT, AGENT_PEOPLE_PAGES_MAX, MAX_COLUMNS_PER_STAGE, MAX_PLAN_STAGES, MAX_SAMPLE_ROWS_PER_STAGE, NAMES_STEP_USD_PER_PERSON } from "./constants";
@@ -468,7 +469,7 @@ export interface CompiledMark {
    */
   period_gate?: boolean;
   /** LLM-FIRST PLANNER (15 Nov 2026): set ONLY on a plan the planning model understood and code checked against the catalog (agent/src/llmPlanner): what the model understood, per step. Internal audit; the card shows the summary. */
-  llm?: { understanding_ar: string; steps: Array<{ key: string; platform: string; capability: string; source: { kind: string; value: string } | null; topic: string | null; period: { from: string; to: string } | null; terms: string[]; language?: string | null; country?: string | null; exclude?: string[] }> };
+  llm?: { understanding_ar: string; request_parts_ar?: string[]; steps: Array<{ key: string; platform: string; capability: string; displaySource?: { platform: string; capability: string | null; endpointId: string }; source: { kind: string; value: string } | null; topic: string | null; period: { from: string; to: string } | null; terms: string[]; language?: string | null; country?: string | null; exclude?: string[] }> };
 }
 
 export interface UnservedStep {
@@ -1620,24 +1621,76 @@ function recipeCarriesSource(engine: EngineSpec | undefined, sourceText: string)
   return valueContainsSource(engine.params, bare);
 }
 
+function endpointDisplayMeta(endpointId: string): { platform: string; capability: string | null } | null {
+  const webMeta = webSourceMetaOf(endpointId);
+  if (webMeta) return webMeta;
+  try {
+    const ep = loadTregCatalog().byId.get(endpointId);
+    if (ep) return { platform: ep.platform, capability: ep.capability ?? null };
+  } catch { /* catalog unavailable in isolated environment */ }
+  return null;
+}
+
 function publicRequestPartsAr(plan: PricedPlan): string[] {
-  const llm = (plan.compiled as { llm?: { request_parts_ar?: unknown[]; steps?: Array<{ key?: string; platform?: string }> } } | undefined)?.llm;
+  const llm = (plan.compiled as { llm?: { request_parts_ar?: unknown[]; steps?: Array<{ key?: string; platform?: string; capability?: string; displaySource?: { platform?: string; capability?: string | null; endpointId?: string } }> } } | undefined)?.llm;
   if (!llm) return [];
   // D-0506 P0-1 + D-0509: on model-first cards, build request_parts_ar from structured code-owned fields only (never free-text model topic or source.value prose):
   // 1) platform from the stages that actually built the card, 2) safe fixed labels + code-verified named source tied to the actual recipe + role, 3) period/language/place solely from conditionLayoutOf(plan).shared.
   const parts: string[] = [];
   const steps = Array.isArray(llm.steps) ? llm.steps : [];
-  const platforms = [...new Set(plan.stages.map((s) => {
+  type LlmStepRef = { key?: string; platform?: string; capability?: string; displaySource?: { platform?: string; capability?: string | null; endpointId?: string } };
+  const resolveEndpointProof = (epId: string | undefined, st: LlmStepRef | undefined): { label: string; family: string } | null => {
+    if (!epId) return null;
+    if (st?.displaySource && st.displaySource.endpointId === epId && st.displaySource.platform) {
+      const d = sourceDisplay(st.displaySource.platform, st.displaySource.capability ?? null, epId);
+      if (d) return { label: d.label_ar, family: platformFamilyKey(st.displaySource.platform) };
+    }
+    const meta = endpointDisplayMeta(epId);
+    if (meta) {
+      const d = sourceDisplay(meta.platform, meta.capability, epId);
+      if (d) return { label: d.label_ar, family: platformFamilyKey(meta.platform) };
+    }
+    return null;
+  };
+
+  const resolvedStages: Array<{ label: string; family: string }> = [];
+  for (const s of plan.stages) {
     const st = steps.find((x) => x.key === s.key);
-    const p = st?.platform ? PLATFORM_AR[st.platform] : undefined;
-    return p ?? (typeof plan.compiled?.platform_ar === "string" && plan.compiled.platform_ar ? plan.compiled.platform_ar : undefined);
-  }).filter((x): x is string => Boolean(x)))];
+    const activeEp = s.engine?.endpoint_id;
+    const stageEp = s.endpoint_id;
+    const byEngine = resolveEndpointProof(activeEp, st);
+    if (byEngine) { resolvedStages.push(byEngine); continue; }
+    const byStage = resolveEndpointProof(stageEp, st);
+    if (byStage) { resolvedStages.push(byStage); continue; }
+    const savedCap = s.capability ?? st?.capability ?? null;
+    const savedPlat = st?.platform ?? (savedCap && savedCap.includes(".") ? savedCap.split(".")[0] : undefined) ?? (plan.compiled?.platform || undefined);
+    if (savedPlat) {
+      const d = sourceDisplay(savedPlat, savedCap, activeEp ?? stageEp);
+      if (d) { resolvedStages.push({ label: d.label_ar, family: platformFamilyKey(savedPlat) }); continue; }
+    }
+    if (typeof plan.compiled?.platform_ar === "string" && plan.compiled.platform_ar) {
+      resolvedStages.push({ label: plan.compiled.platform_ar, family: savedPlat ? platformFamilyKey(savedPlat) : "" });
+    }
+  }
+
+  const resolvedLabels = new Set(resolvedStages.map((r) => r.label));
+  const stageFamilies = new Set(resolvedStages.map((r) => r.family).filter(Boolean));
+  const isContradicted = (label: string): boolean => {
+    for (const fam of stageFamilies) {
+      if (displayFamilyLabels(fam).has(label) && !resolvedLabels.has(label)) return true;
+    }
+    return false;
+  };
+
+  const platforms = [...new Set(resolvedStages.map((r) => r.label))];
   if (platforms.length > 0) parts.push(platforms.join(" و"));
-  else if (typeof plan.compiled?.platform_ar === "string" && plan.compiled.platform_ar) parts.push(plan.compiled.platform_ar);
+  else if (typeof plan.compiled?.platform_ar === "string" && plan.compiled.platform_ar && !isContradicted(plan.compiled.platform_ar)) {
+    parts.push(plan.compiled.platform_ar);
+  }
 
   for (const raw of Array.isArray(llm.request_parts_ar) ? llm.request_parts_ar : []) {
     const s = String(raw).trim();
-    if (OWN_SOURCE_LABELS.includes(s) && !parts.includes(s)) parts.push(s);
+    if (OWN_SOURCE_LABELS.includes(s) && !isContradicted(s) && !platforms.includes(s) && !parts.includes(s)) parts.push(s);
   }
 
   if (plan.compiled?.conditions?.named === true && typeof plan.compiled?.source_text === "string") {

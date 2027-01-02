@@ -1,0 +1,63 @@
+{
+  "pairs": {
+    "google": {
+      "google.serp.news": { "label_ar": "مواقع الأخبار", "scope": "news" },
+      "google.serp.organic": { "label_ar": "بحث جوجل", "scope": "web" },
+      "google.serp.maps": { "label_ar": "خرائط جوجل", "scope": "maps" },
+      "google.serp.local": { "label_ar": "خرائط جوجل", "scope": "maps" },
+      "google.serp.reviews": { "label_ar": "خرائط جوجل", "scope": "maps" },
+      "google.maps.places": { "label_ar": "خرائط جوجل", "scope": "maps" },
+      "google.maps.reviews": { "label_ar": "خرائط جوجل", "scope": "maps" },
+      "google.maps.contributor_reviews": { "label_ar": "خرائط جوجل", "scope": "maps" },
+      "google.maps.photo_metadata": { "label_ar": "خرائط جوجل", "scope": "maps" },
+      "google.maps.popular_times": { "label_ar": "خرائط جوجل", "scope": "maps" },
+      "google.maps.posts": { "label_ar": "خرائط جوجل", "scope": "maps" }
+    },
+    "web": {
+      "web.search.news": { "label_ar": "مواقع الأخبار", "scope": "news" },
+      "web.search": { "label_ar": "الويب", "scope": "web" },
+      "discover.web_search": { "label_ar": "الويب", "scope": "web" }
+    },
+    "bing": {
+      "bing.serp.news": { "label_ar": "مواقع الأخبار", "scope": "news" },
+      "bing.maps.search": { "label_ar": "الخرائط", "scope": "maps" },
+      "bing.serp.organic": { "label_ar": "الويب", "scope": "web" }
+    },
+    "baidu": {
+      "baidu.serp.news": { "label_ar": "مواقع الأخبار", "scope": "news" },
+      "baidu.serp.organic": { "label_ar": "الويب", "scope": "web" }
+    },
+    "duckduckgo": {
+      "duckduckgo.serp.news": { "label_ar": "مواقع الأخبار", "scope": "news" },
+      "duckduckgo.maps.search": { "label_ar": "الخرائط", "scope": "maps" },
+      "duckduckgo.serp.organic": { "label_ar": "الويب", "scope": "web" }
+    },
+    "google_news": {
+      "google_news.search": { "label_ar": "مواقع الأخبار", "scope": "news" }
+    },
+    "apple-maps": {
+      "apple-maps.places": { "label_ar": "الخرائط", "scope": "maps" },
+      "apple-maps.reviews": { "label_ar": "الخرائط", "scope": "maps" }
+    },
+    "naver": {
+      "naver.serp.organic": { "label_ar": "الويب", "scope": "web" }
+    },
+    "seznam": {
+      "seznam.serp.organic": { "label_ar": "الويب", "scope": "web" }
+    },
+    "yahoo": {
+      "yahoo.serp.organic": { "label_ar": "الويب", "scope": "web" }
+    },
+    "yandex": {
+      "yandex.serp.organic": { "label_ar": "الويب", "scope": "web" }
+    }
+  },
+  "platform_defaults": {
+    "google": { "label_ar": "جوجل", "scope": null },
+    "google_maps": { "label_ar": "خرائط جوجل", "scope": "maps" },
+    "maps": { "label_ar": "خرائط جوجل", "scope": "maps" }
+  },
+  "endpoint_overrides": {
+    "anyapi.maps.contacts": { "label_ar": "خرائط جوجل", "scope": "maps" }
+  }
+}

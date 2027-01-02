@@ -32,7 +32,7 @@ import type { ToolCard } from "../../../src/lib/agentMission/foundation/toolCard
 import { normalizeDigits, toArabicDigits } from "../../../src/lib/arabicDigits";
 import { checkCustomerText } from "../../../src/lib/agentMission/text";
 import { SOURCE_LABEL_FALLBACK_AR, UNAVAILABLE_WHAT_FALLBACK_AR, UNAVAILABLE_WHY_FALLBACK_AR, foreignLatinIn, labelWrittenBy, writtenLatinWords } from "../../../src/lib/agentMission/shownWords";
-import { PLATFORM_AR } from "../../../src/lib/agentMission/platformLabels";
+import { ALL_DISPLAY_LABELS, isMultiKindPlatform, PLATFORM_AR, sourceDisplay } from "../../../src/lib/agentMission/platformLabels";
 export { PLATFORM_AR };
 import { COMPANIES_LABEL_AR, isPeopleNoun, isPeopleOfCompanyStep, peopleOfCompaniesAskOf, type PeopleOfCompaniesAsk } from "../../../src/lib/agentMission/childSources";
 import { ownTitleWords, sameNounStem } from "../../../src/lib/agentMission/quantity";
@@ -274,14 +274,25 @@ export { impersonalAr };
 
 /** What the card says in place of the name of a source the customer did not write (DT-20261118-09 S2: «خرائط جوجل», «لينكدإن» reached the card of a customer who had named no source). */
 export const PLATFORM_LABEL_FALLBACK_AR = SOURCE_LABEL_FALLBACK_AR;
-/** The table's label for a platform, with the step's capability. */
-const tableLabelOf = (p: string, _capability?: string): string | null => {
-  return PLATFORM_AR[p] ?? null;
+/** The table's label for a platform, with the step's capability and optional endpoint id. */
+const tableLabelOf = (p: string, capability?: string | null, endpointId?: string): string | null => {
+  return sourceDisplay(p, capability, endpointId)?.label_ar ?? null;
 };
 /** The label of a platform. A platform the table does not know stays «المنصة». */
-export const platformAr = (p: string, capability?: string, _said?: ReadonlyArray<string>): string => {
-  const label = tableLabelOf(p, capability);
+export const platformAr = (p: string, capability?: string, _said?: ReadonlyArray<string>, endpointId?: string): string => {
+  const label = tableLabelOf(p, capability, endpointId);
   return label ?? "المنصة";
+};
+const endpointLabelAr = (
+  endpoint: { platform: string; capability?: string | null; id?: string } | null | undefined,
+  fallbackPlatform = "",
+  fallbackCapability: string | null = null,
+): string => {
+  if (endpoint) {
+    const d = sourceDisplay(endpoint.platform, endpoint.capability ?? null, endpoint.id);
+    if (d) return d.label_ar;
+  }
+  return sourceDisplay(fallbackPlatform, fallbackCapability, endpoint?.id)?.label_ar ?? "المنصة";
 };
 
 /**
@@ -319,6 +330,9 @@ export function probeTimeoutMsOf(endpoint: Pick<CatalogEndpoint, "async_config">
   return cfg ? jobDeadlineMsOf(cfg) + JOB_PLANNER_GRACE_MS : override ?? PLANNER_PROBE_TIMEOUT_MS;
 }
 
+const RAW_PROBES = new WeakMap<LlmPlannerDeps["probe"], LlmPlannerDeps["probe"]>();
+const PROBE_RECORDERS = new WeakMap<LlmPlannerDeps["probe"], (endpointId: string, params: Record<string, unknown>, res: GatewayCallResult) => void>();
+
 async function callProbeWithTimeout(
   probe: LlmPlannerDeps["probe"],
   endpointId: string,
@@ -339,7 +353,10 @@ async function callProbeWithTimeout(
         } as GatewayCallResult);
       }, timeoutMs);
     });
-    return await Promise.race([probe(endpointId, params), timeoutPromise]);
+    const innerProbe = RAW_PROBES.get(probe) ?? probe;
+    const res = await Promise.race([innerProbe(endpointId, params), timeoutPromise]);
+    PROBE_RECORDERS.get(probe)?.(endpointId, params, res);
+    return res;
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -1402,11 +1419,11 @@ export function syncStepPeriodFromStep(step: UnderstoodStep, params?: Record<str
  * THE REQUEST LINE OF THE CARD (card redesign, 16 Nov 2026): the parts of what the customer asked for, read from the understanding (the platform, the topic, the period), so the card can say
  * «٣٠ تغريدة · إكس · لقاح الإنفلونزا · ١٦ أكتوبر – ١٦ نوفمبر ٢٠٢٦» in every state. Display only; the count is the card's own.
  */
-export function requestPartsAr(steps: ReadonlyArray<UnderstoodStep>, said: ReadonlyArray<string>): string[] {
+export function requestPartsAr(steps: ReadonlyArray<UnderstoodStep & { endpointId?: string }>, said: ReadonlyArray<string>): string[] {
   const top = steps.filter((s) => !s.parent);
   const first = top[0] ?? steps[0];
   if (!first) return [];
-  const parts: string[] = [[...new Set((top.length > 0 ? top : steps).map((s) => platformAr(s.platform, s.capability, said)))].join(" و")];
+  const parts: string[] = [[...new Set((top.length > 0 ? top : steps).map((s) => platformAr(s.platform, s.capability, said, s.endpointId)))].join(" و")];
   const topic = String(first.topic ?? "").trim();
   // the topic is shown as the customer-text check returns it: no Latin word the customer did not write, and a source they did not name replaced by «المصدر» (DT-20261118-09 S1, S2; FIX1: never the model's own text);
   // a topic that is only that neutral word says nothing the first part has not said
@@ -2200,6 +2217,22 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   await say(customerSafe(`فهمنا طلبك: ${trimEdges(u.understanding_ar, isSentenceTail, "end")}.`, 400, said) ?? "فهمنا طلبك، ونختار الآن المصادر المناسبة له.");
 
   // 2-4. EVERY STEP, parents first (the model's order already is: a parent must be an earlier step)
+  const outerDeps = deps;
+  const outerProbe = deps.probe;
+  const searchedByStep = new Map<string, Map<string, ReadScope>>();
+  const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const hasWholeToken = (value: unknown, pattern: RegExp): boolean => {
+    if (typeof value === "string") return pattern.test(value);
+    if (Array.isArray(value)) return value.some((item) => hasWholeToken(item, pattern));
+    if (isObj(value)) return Object.values(value).some((v) => hasWholeToken(v, pattern));
+    return false;
+  };
+  const sentNamedSource = (params: Record<string, unknown>, stepSourceValue: string | null | undefined): string | null => {
+    const norm = String(stepSourceValue ?? "").trim().replace(/^@+/, "").toLowerCase();
+    if (!norm) return null;
+    const pat = new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(norm)}(?![\\p{L}\\p{N}_])`, "iu");
+    return hasWholeToken(params, pat) ? norm : null;
+  };
   const built = new Map<string, BuiltStep>();
   const findings: ScoutFinding[] = [];
   // D-0506 P0-4: each unavailable step carries its typed stage key, so the card seal can tell a disclosed step from a silently omitted one
@@ -2213,6 +2246,44 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   };
   const loopSteps = u.steps;
   for (const step of loopSteps) {
+    let stepScopes = searchedByStep.get(step.key);
+    if (!stepScopes) {
+      stepScopes = new Map<string, ReadScope>();
+      searchedByStep.set(step.key, stepScopes);
+    }
+    const knownEndpoints = new Map<string, CatalogEndpoint>();
+    for (const e of outerDeps.webTools ?? []) knownEndpoints.set(e.id, e);
+    for (const e of outerDeps.parserTools ?? []) knownEndpoints.set(e.id, e);
+    const recordReadEndpoint = (ep: CatalogEndpoint | undefined, params: Record<string, unknown>): void => {
+      if (!ep) return;
+      const d = sourceDisplay(ep.platform, ep.capability ?? null, ep.id);
+      if (!d) return;
+      const boundSource = sentNamedSource(params, step.source?.value);
+      const mapKey = `${d.scope ? `s:${d.scope}` : `p:${ep.platform.toLowerCase()}|${(ep.capability ?? "").toLowerCase()}`}|src:${boundSource ?? ""}`;
+      if (!stepScopes!.has(mapKey)) {
+        stepScopes!.set(mapKey, {
+          platform: ep.platform,
+          capability: ep.capability ?? null,
+          source: boundSource,
+          label_ar: d.label_ar,
+          scope: d.scope,
+        });
+      }
+    };
+    const recordProbe = (endpointId: string, params: Record<string, unknown>, res: GatewayCallResult): void => {
+      if (!res.ok) return;
+      const ep = knownEndpoints.get(endpointId) ?? outerDeps.catalog.byId.get(endpointId);
+      recordReadEndpoint(ep, params);
+    };
+    const forwardingProbe: LlmPlannerDeps["probe"] = async (endpointId, params) => {
+      const res = await outerProbe(endpointId, params);
+      recordProbe(endpointId, params, res);
+      return res;
+    };
+    RAW_PROBES.set(forwardingProbe, outerProbe);
+    PROBE_RECORDERS.set(forwardingProbe, recordProbe);
+    const stepDeps: LlmPlannerDeps = { ...outerDeps, probe: forwardingProbe };
+
     const parent = step.parent ? built.get(step.parent) ?? null : null;
     if (step.parent && !parent) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: STEP_UNREAD_REASON_AR }); continue; }
     if (u.accepts_available && !step.parent && input.priorScout && input.priorScout.length > 0) {
@@ -2226,12 +2297,13 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         && (s.sourceValue === undefined || sameScopeText(s.sourceValue, step.source?.value))
         && s.stepKey === step.key   // D-0574 fallback: a snapshot restores only the part it measured; any other part is probed again
       );
-      const snapEndpoint = snap ? deps.catalog.byId.get(snap.endpointId) : undefined;
+      const snapEndpoint = snap ? outerDeps.catalog.byId.get(snap.endpointId) : undefined;
       if (u.accepts_available && !snap && input.priorScout.length > 0) {
-        deps.log?.(`llm_planner_scout_no_match step=${step.key} platform=${step.platform} source=${step.source?.value ?? ""} snapshots=${input.priorScout.map((s) => `${s.platform}/${s.sourceValue ?? ""}`).join(",")}`);
+        outerDeps.log?.(`llm_planner_scout_no_match step=${step.key} platform=${step.platform} source=${step.source?.value ?? ""} snapshots=${input.priorScout.map((s) => `${s.platform}/${s.sourceValue ?? ""}`).join(",")}`);
       }
       if (snap && snapEndpoint) {
         step.title_ar = customerSafe(step.title_ar || snap.title_ar, 60, said) ?? "العناصر";
+        recordReadEndpoint(snapEndpoint, snap.params);
         const restoredOption: ToolOption = {
           endpoint: snapEndpoint,
           params: { ...snap.params },
@@ -2289,29 +2361,36 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           stopReason: snap.stopReason ?? "terminal_cursor",
           relatedAccounts: [...snap.relatedAccounts],
           builtStep: restoredStep,
+          searched: [...stepScopes.values()],
         });
         continue;
       }
     }
     // DT-20261212-iran-split-p0 (B): typed marks of the part this line starts («part k of N» of THIS pass; the keys are src/lib/agentMission/customerView.ts PLAN_PART_COUNT_KEY / PLAN_PARTS_COUNT_KEY), so the card says the part and never falls back to the bare step title
-    await say(customerSafe(`نختار المصدر المناسب لجمع ${step.title_ar} من ${platformAr(step.platform, step.capability, said)} ونجرب عينة حقيقية منه.`, 200, said), { plan_part: loopSteps.indexOf(step) + 1, plan_parts: loopSteps.length });
-    const { candidates, options } = await chooseTools(step, parent ? parent.sampleRows : null, deps, cost);
+    const preDisplay = sourceDisplay(step.platform, step.capability);
+    const preLine = preDisplay && (preDisplay.scope !== null || !isMultiKindPlatform(step.platform))
+      ? `نختار المصدر المناسب لجمع ${step.title_ar} من ${preDisplay.label_ar} ونجرب عينة حقيقية منه.`
+      : "نختار المصدر المناسب ونجرب عينة حقيقية منه.";
+    await say(customerSafe(preLine, 200, said), { plan_part: loopSteps.indexOf(step) + 1, plan_parts: loopSteps.length });
+    const { candidates, options } = await chooseTools(step, parent ? parent.sampleRows : null, stepDeps, cost);
+    for (const c of candidates) knownEndpoints.set(c.id, c);
+    for (const o of options) knownEndpoints.set(o.endpoint.id, o.endpoint);
     if (candidates.length === 0) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لا توجد لدينا أداة متاحة لهذه الخطوة الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
-    deps.log?.(`llm_planner_options ${step.key} ${options.map((o) => o.endpoint.id).join(",") || "none"}`);
+    stepDeps.log?.(`llm_planner_options ${step.key} ${options.map((o) => o.endpoint.id).join(",") || "none"}`);
     const trace = { empties: 0, failures: 0, uncertain: false, emptyFreeIds: new Set<string>() };
     // D-0468 (defensive): a root step whose chosen tool lists companies is never probed without the count gate's proof
     if (!step.parent && !u.count_gate && (isCompanyListStep(step) || options.some((o) => isCompanyListEntry(o.endpoint)))) {
-      const g = companyCountGate(u, input, deps.catalog, step.key);
+      const g = companyCountGate(u, input, stepDeps.catalog, step.key);
       if (g.kind === "ask") return countQuestionResult(g.ask, u, cost.usd);
       Object.assign(u, g.value);
-      if (g.proof) deps.onCountProof?.(g.proof, g.scope);
+      if (g.proof) stepDeps.onCountProof?.(g.proof, g.scope);
       for (const x of loopSteps) { const y = u.steps.find((z) => z.key === x.key); if (y && y !== x) Object.assign(x, y); }
       u.steps = loopSteps;
     }
-    const got = await probeStep(step, options, parent, deps, { left: MAX_PROBES_PER_STEP }, trace);
+    const got = await probeStep(step, options, parent, stepDeps, { left: MAX_PROBES_PER_STEP }, trace);
     // a source that answered with nothing, for every input set tried, is a finding too (the customer is asked; a tool that failed is not "nothing found")
     // (a tool that answered empty on its searches is evidence even when another option of the step failed to answer at all: live 16 Nov, the second option was refused)
-    if (!got && !step.parent && trace.empties > 0 && !trace.uncertain) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: trace.empties });
+    if (!got && !step.parent && trace.empties > 0 && !trace.uncertain) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: trace.empties, searched: [...stepScopes.values()] });
     if (!got) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "جرّبنا الأدوات المتاحة لهذه الخطوة فلم تُعطِ نتائج الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     const parentColumnKeys = parent?.columns.map((c) => c.key);
     const mapPromptFor = (endpoint: CatalogEndpoint, items: ReadonlyArray<Record<string, unknown>>, identifiers?: ReadonlyArray<{ key: string; example: string }>): string =>
@@ -2319,7 +2398,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const mapAnswer = await ask(FIELD_MAP_SYSTEM, mapPromptFor(got.option.endpoint, got.items, parent ? parentIdentifiersOf(parent) : undefined), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500);
     const modelMap = enrichedMap(checkFieldMap(mapAnswer, got.items), got.items);
     // the source answered, but nothing usable came back for a top-level step (a named account that does not exist answers with a stray item): for the customer that is «nothing found», so they are asked, not told «unreadable»
-    const noUsable = (): void => { if (!step.parent) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: Math.max(1, trace.empties + 1) }); };
+    const noUsable = (): void => { if (!step.parent) findings.push({ step, requested: step.count.total ?? DEFAULT_COUNT, found: 0, exhausted: true, sets: Math.max(1, trace.empties + 1), searched: [...stepScopes!.values()] }); };
     if (!modelMap) { noUsable(); unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لم نتمكن من قراءة نتائج هذه الخطوة بشكل موثوق، فلن تُضاف ولن تُحسب في السعر." }); continue; }
     // D-0522 (v3): a place asked is read from the catalog's trusted place fields of this tool (never the model's pick of path); no place asked: the map is untouched
     const placed = withTrustedPlace(got.option.endpoint.id, modelMap, Boolean(step.country));
@@ -2400,8 +2479,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         continue;
       }
       const got2 = configuredChild
-        ? await probeStep(step, [next], parent, deps, { left: Math.min(altBudgetLeft, 2) })
-        : await probeStep(step, [next], null, deps, { left: Math.min(altBudgetLeft, 2) });
+        ? await probeStep(step, [next], parent, stepDeps, { left: Math.min(altBudgetLeft, 2) })
+        : await probeStep(step, [next], null, stepDeps, { left: Math.min(altBudgetLeft, 2) });
       altBudgetLeft -= got2 ? got2.callIds.length : Math.min(altBudgetLeft, 2);
       if (got2) {
         let map2 = checkFieldMap(await ask(FIELD_MAP_SYSTEM, mapPromptFor(got2.option.endpoint, got2.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got2.items);
@@ -2450,7 +2529,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (webTool && !usedWeb && webEligible) {
       const webOption: ToolOption = { endpoint: webTool, params: { query: phrases[0], limit: 30 }, cursor: null, parent: null, more: phrases.slice(1).map((q) => ({ query: q, limit: 30 })), notCarried: [] };
       triedFirstWeb = true;
-      const got3 = await probeStep(step, [webOption], null, deps, { left: MAX_PROBES_PER_STEP });
+      const got3 = await probeStep(step, [webOption], null, stepDeps, { left: MAX_PROBES_PER_STEP });
       if (got3) {
         const map3 = enrichedMap(checkFieldMap(await ask(FIELD_MAP_SYSTEM, mapPromptFor(got3.option.endpoint, got3.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), got3.items), got3.items);
         if (map3) {
@@ -2475,7 +2554,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       } else if (!proven && triedFirstWeb) {
         // R3-B: the first web tool gave nothing usable: ONE probe, ONE phrase, no retry
         const fcOption: ToolOption = { endpoint: otherWeb, params: { query: phrases[0], limit: 30 }, cursor: null, parent: null, more: [], notCarried: [] };
-        const gotFc = await probeStep(step, [fcOption], null, deps, { left: MAX_PROBES_PER_STEP });
+        const gotFc = await probeStep(step, [fcOption], null, stepDeps, { left: MAX_PROBES_PER_STEP });
         if (gotFc) {
           const mapFc = enrichedMap(checkFieldMap(await ask(FIELD_MAP_SYSTEM, mapPromptFor(gotFc.option.endpoint, gotFc.items), { name: FIELD_MAP_TOOL, description: "Where each column is in an item.", schema: FIELD_MAP_SCHEMA }, 1500), gotFc.items), gotFc.items);
           if (mapFc) {
@@ -2500,7 +2579,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (isLookupStep(step, u.steps)) {
       const at = await pickNamedItem(step, sampleRows, ask, (input.exchanges ?? []).map((e) => e.answer));
       deps.log?.(`llm_planner_lookup ${step.key} picked=${at}`);
-      if (at < 0) return { kind: "question", question_ar: `بحثنا في ${platformAr(step.platform, step.capability, said)} عن الذي ذكرته بالاسم ولم نجده بين النتائج بشكل مؤكد. ممكن ترسل رابطه أو اسمه كما يظهر هناك بالضبط؟`, options_ar: [ANY_RESULT_OPTION_AR], understanding: u, costUsd: cost.usd };
+      if (at < 0) return { kind: "question", question_ar: `بحثنا في ${endpointLabelAr(got.option.endpoint, step.platform, step.capability)} عن الذي ذكرته بالاسم ولم نجده بين النتائج بشكل مؤكد. ممكن ترسل رابطه أو اسمه كما يظهر هناك بالضبط؟`, options_ar: [ANY_RESULT_OPTION_AR], understanding: u, costUsd: cost.usd };
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
@@ -2620,7 +2699,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           }
 
           const nextParams = { ...got.option.params, [cursorKey]: currentCursor };
-          const rNext = await callProbeWithTimeout(deps.probe, got.option.endpoint.id, nextParams, probeTimeoutMsOf(got.option.endpoint, deps.probeTimeoutMs));
+          const rNext = await callProbeWithTimeout(stepDeps.probe, got.option.endpoint.id, nextParams, probeTimeoutMsOf(got.option.endpoint, stepDeps.probeTimeoutMs));
           if (!rNext.ok) break;
           cursorPagesProbed += 1;
           if (rNext.call_id) { got.callIds.push(rNext.call_id); probeCallCount += 1; }
@@ -2779,7 +2858,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               break;
             }
             const nextParams = { ...second.option.params, [secondCursorKey]: secCursor };
-            const rNext = await callProbeWithTimeout(deps.probe, second.option.endpoint.id, nextParams, probeTimeoutMsOf(second.option.endpoint, deps.probeTimeoutMs));
+            const rNext = await callProbeWithTimeout(stepDeps.probe, second.option.endpoint.id, nextParams, probeTimeoutMsOf(second.option.endpoint, stepDeps.probeTimeoutMs));
             if (!rNext.ok) break;
             secondPagesProbed += 1;
             if (rNext.call_id) {
@@ -3003,8 +3082,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               variantSamples.set(params, observed);
             }
           },
-        }, deps);
-        deps.log?.(`llm_planner_scout ${step.key} found=${y.found} requested=${step.count.total} exhausted=${y.exhausted} sets=${y.sets}`);
+        }, stepDeps);
+        stepDeps.log?.(`llm_planner_scout ${step.key} found=${y.found} requested=${step.count.total} exhausted=${y.exhausted} sets=${y.sets}`);
         findings.push({
           step,
           requested: step.count.total,
@@ -3020,6 +3099,13 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       }
     }
   }
+  for (const f of findings) {
+    if (f.searched === undefined) {
+      const m = searchedByStep.get(f.step.key);
+      if (m) f.searched = [...m.values()];
+    }
+  }
+  const allPlanSearched: ReadScope[] = findings.flatMap((f) => f.searched ?? []);
   const droppedZero = dropZeroParts(built, unserved);
   if (droppedZero.size > 0) for (let i = findings.length - 1; i >= 0; i--) if (droppedZero.has(findings[i].step.key)) findings.splice(i, 1);
   for (const f of findings) {
@@ -3036,7 +3122,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   if (weak.length > 0 && input.scoutAllowed !== false && !u.accepts_available) {
     // Amendment A1: «cannot» is ONLY for when found === 0 and no widening route exists in the catalog for this request.
     if (weak.every((f) => f.found === 0)) {
-      const availableWidening = buildCatalogWideningFacts(weak, deps.catalog, deps.access ?? null, deps.pricingSettings, deps.webTools);
+      const availableWidening = buildCatalogWideningFacts(weak, deps.catalog, deps.access ?? null, deps.pricingSettings, deps.webTools, allPlanSearched);
       if (availableWidening.length === 0) {
         return {
           kind: "cannot",
@@ -3059,7 +3145,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     });
     if (canAsk) {
       await say("جرّبنا عينة حقيقية ووجدنا أقل مما طلبت، فنعرض عليك الموقف لتختار كيف نكمل.");
-      const q = await scoutQuestion(u, weak, input, deps, cost);
+      const q = await scoutQuestion(u, weak, input, deps, cost, allPlanSearched);
       const scoutSnapshot: PriorScoutStepSnapshot[] = weak.flatMap((f) => {
         const b = built.get(f.step.key);
         if (!b) return [];
@@ -3434,6 +3520,15 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
 // SCOUTING: what does the source really hold, and what does the customer want to do about it?
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+/** One measured search read recorded during planning: platform, capability, optional bound source, display label, and semantic scope. */
+export interface ReadScope {
+  platform: string;
+  capability: string | null;
+  source: string | null;
+  label_ar: string;
+  scope: string | null;
+}
+
 /** What one top-level step's real searches showed: how many different items the source gave (up to the customer's number), and whether every search ended (no further page). */
 export interface ScoutFinding {
   step: UnderstoodStep;
@@ -3447,6 +3542,7 @@ export interface ScoutFinding {
   builtStep?: BuiltStep;
   probedPlatformSearchRows?: number;
   probedWebRows?: number;
+  searched?: readonly ReadScope[];
 }
 
 const rowKeyOf = (row: Record<string, unknown>): string => {
@@ -3712,6 +3808,127 @@ export function numbersWritten(text: string): Set<string> {
 }
 
 
+const normDisplayText = (s: string): string => s.replace(/[\u064B-\u065F\u0670]/g, "").replace(/\s+/g, " ").trim();
+const escapeDisplayRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Returns true when `text` contains a complete known source display phrase (normalized longest-first with word boundaries)
+ * that is NOT present in `allowed`. Never relies on single-word overlap.
+ */
+const DISPLAY_WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
+const DISPLAY_CONJ_PREFIX = new Set(["\u0648", "\u0641"]);
+const DISPLAY_PREP_PREFIX = new Set(["\u0628", "\u0643", "\u0644"]);
+
+function findDisplayLabelMatch(text: string, label: string, fromIndex = 0): { start: number; end: number } | null {
+  const variants = label.startsWith("\u0627\u0644")
+    ? [label, `\u0644\u0644${label.slice(2)}`]
+    : [label];
+  let best: { start: number; end: number } | null = null;
+  for (const variant of variants) {
+    let idx = text.indexOf(variant, fromIndex);
+    while (idx !== -1) {
+      const end = idx + variant.length;
+      if (!DISPLAY_WORD_CHAR_RE.test(text[end] ?? "")) {
+        let start = idx;
+        if (variant === label && start > 0 && DISPLAY_PREP_PREFIX.has(text[start - 1])) {
+          start -= 1;
+        }
+        if (start > 0 && DISPLAY_CONJ_PREFIX.has(text[start - 1])) {
+          start -= 1;
+        }
+        if (!DISPLAY_WORD_CHAR_RE.test(text[start - 1] ?? "")) {
+          if (!best || start < best.start) best = { start, end };
+          break;
+        }
+        if (start !== idx && !DISPLAY_WORD_CHAR_RE.test(text[idx - 1] ?? "")) {
+          if (!best || idx < best.start) best = { start: idx, end };
+          break;
+        }
+      }
+      idx = text.indexOf(variant, idx + 1);
+    }
+  }
+  return best;
+}
+
+export function hasForeignDisplay(text: string, allowed: ReadonlySet<string>): boolean {
+  const normAllowed = new Set([...allowed].map(normDisplayText).filter(Boolean));
+  let scan = normDisplayText(String(text ?? ""));
+  if (!scan) return false;
+  for (const label of ALL_DISPLAY_LABELS) {
+    const nl = normDisplayText(label);
+    if (!nl) continue;
+    let match = findDisplayLabelMatch(scan, nl, 0);
+    if (!match) continue;
+    if (!normAllowed.has(nl)) return true;
+    while (match) {
+      scan = `${scan.slice(0, match.start)}${" ".repeat(match.end - match.start)}${scan.slice(match.end)}`;
+      match = findDisplayLabelMatch(scan, nl, match.end);
+    }
+  }
+  return false;
+}
+
+function readScopesFromBuiltStep(f: ScoutFinding): ReadScope[] {
+  const b = f.builtStep;
+  if (!b) return [];
+  const out = new Map<string, ReadScope>();
+  const normSource = String(f.step.source?.value ?? "").trim().replace(/^@+/, "").toLowerCase();
+  const pat = normSource ? new RegExp(`(?<![\\p{L}\\p{N}_])${escapeDisplayRe(normSource)}(?![\\p{L}\\p{N}_])`, "iu") : null;
+  const hasToken = (v: unknown): boolean => {
+    if (!pat) return false;
+    if (typeof v === "string") return pat.test(v);
+    if (Array.isArray(v)) return v.some(hasToken);
+    if (isObj(v)) return Object.values(v).some(hasToken);
+    return false;
+  };
+  const addEp = (ep: CatalogEndpoint | undefined, params: Record<string, unknown>): void => {
+    if (!ep) return;
+    const d = sourceDisplay(ep.platform, ep.capability ?? null, ep.id);
+    if (!d) return;
+    const bound = normSource && hasToken(params) ? normSource : null;
+    const key = `${d.scope ? `s:${d.scope}` : `p:${ep.platform.toLowerCase()}|${(ep.capability ?? "").toLowerCase()}`}|src:${bound ?? ""}`;
+    if (!out.has(key)) out.set(key, { platform: ep.platform, capability: ep.capability ?? null, source: bound, label_ar: d.label_ar, scope: d.scope });
+  };
+  addEp(b.option.endpoint, b.option.params);
+  if (b.second) addEp(b.second.option.endpoint, b.second.option.params);
+  for (const alt of b.alternates ?? []) addEp(alt.option.endpoint, alt.option.params);
+  for (const w of b.webFallbacks ?? []) addEp(w.option.endpoint, w.option.params);
+  if (out.size === 0) {
+    const d = sourceDisplay(f.step.platform, f.step.capability);
+    if (d) out.set("step", { platform: f.step.platform, capability: f.step.capability, source: normSource || null, label_ar: d.label_ar, scope: d.scope });
+  }
+  return [...out.values()];
+}
+
+function collectMeasuredScopes(weak: ReadonlyArray<ScoutFinding>, extraSearched?: ReadonlyArray<ReadScope>): { measured: boolean; scopes: ReadScope[] } {
+  const measured = Boolean(extraSearched !== undefined || weak.some((f) => f.searched !== undefined || f.builtStep !== undefined));
+  if (!measured) return { measured: false, scopes: [] };
+  const scopes: ReadScope[] = [];
+  for (const f of weak) {
+    if (f.searched !== undefined) scopes.push(...f.searched);
+    else if (f.builtStep !== undefined) scopes.push(...readScopesFromBuiltStep(f));
+  }
+  if (extraSearched) scopes.push(...extraSearched);
+  return { measured: true, scopes };
+}
+
+function searchedLabelsOf(f: ScoutFinding, said?: ReadonlyArray<string>): string {
+  if (f.searched !== undefined) {
+    const labels = [...new Set(f.searched.map((s) => s.label_ar).filter(Boolean))];
+    if (labels.length > 0) return labels.join(" و");
+    if (f.builtStep?.option.endpoint) return endpointLabelAr(f.builtStep.option.endpoint, f.step.platform, f.step.capability);
+    return platformAr(f.step.platform, f.step.capability, said);
+  }
+  if (f.builtStep) {
+    const labels = [...new Set(readScopesFromBuiltStep(f).map((s) => s.label_ar).filter(Boolean))];
+    if (labels.length > 0) return labels.join(" و");
+    return endpointLabelAr(f.builtStep.option.endpoint, f.step.platform, f.step.capability);
+  }
+  const epId = (f as { endpoint?: { id?: string } }).endpoint?.id ?? (f.step as { endpoint?: { id?: string } }).endpoint?.id;
+  return platformAr(f.step.platform, f.step.capability, said, epId);
+}
+
 /** The sentence the customer reads when the model's own cannot be used: what was found, the unique examined count and source when known, and ONE recommendation built from the widening facts. */
 export function scoutFallbackAr(
   weak: ReadonlyArray<ScoutFinding>,
@@ -3727,7 +3944,7 @@ export function scoutFallbackAr(
   const noForeignLatin = (v: string | null | undefined): string | null => { const t = String(v ?? "").trim(); return t && foreignLatinIn(t, written).length === 0 ? t : null; };
   const sourceAsWritten = (v: string | null | undefined): string | null => { const t = noForeignLatin(v); return t && labelWrittenBy(t, said) ? t : null; };
   const lines = weak.map((f) => {
-    const platformName = platformAr(f.step.platform, f.step.capability, said);
+    const platformName = searchedLabelsOf(f, said);
     const candidateEp = catalog
       ? candidatesFor(catalog, access ?? null, f.step.platform, f.step.capability, 1).find((c) => !needsMissingSession(c))
       : undefined;
@@ -3760,17 +3977,25 @@ export function scoutFallbackAr(
     }
     return `جرّبنا البحث عن ${title} في ${platformName}${examinedClause} بالشروط التي كتبتها فوجدنا نحو ${toArabicDigits(f.found)} فقط من ${toArabicDigits(f.requested)} طلبتها، ولا يعرض المصدر أكثر من ذلك لهذه الشروط.`;
   });
-  const resolvedFacts = wideningFacts ?? buildCatalogWideningFacts(weak, undefined, null);
+  const factsGiven = wideningFacts !== undefined;
+  const resolvedFacts = factsGiven ? wideningFacts : buildCatalogWideningFacts(weak, undefined, null);
   const recOption = resolvedFacts.find((w) => w.kind !== "take_found");
   const recClause = recOption ? ` وننصحك بخيار: ${recOption.label_ar}.` : "";
+  const hasTake = resolvedFacts.some((w) => w.kind === "take_found");
+  const hasRoutes = resolvedFacts.some((w) => w.kind !== "take_found");
+  const closing = factsGiven && resolvedFacts.length > 0
+    ? (hasTake && !hasRoutes ? "تحب نسلّمك الموجود فقط؟" : (!hasTake && hasRoutes ? "تحب نوسّع البحث؟" : "تحب نسلّمك الموجود، ولا نوسّع البحث؟"))
+    : "تحب نسلّمك الموجود، ولا نوسّع البحث؟";
   return {
-    question_ar: `${lines.join(" ")}${recClause} تحب نسلّمك الموجود، ولا نوسّع البحث؟`,
-    options_ar: [
-      "سلّمني الموجود فقط",
-      "وسّع البحث إلى منصات ومصادر أخرى في الكتالوج",
-      "وسّع البحث في حسابات رسمية وإخبارية ذات صلة",
-      "وسّع كلمات البحث إلى تعبيرات وصياغات أشمل للموضوع",
-    ],
+    question_ar: `${lines.join(" ")}${recClause} ${closing}`,
+    options_ar: factsGiven
+      ? resolvedFacts.map((w) => w.label_ar)
+      : [
+          "سلّمني الموجود فقط",
+          "وسّع البحث إلى منصات ومصادر أخرى في الكتالوج",
+          "وسّع البحث في حسابات رسمية وإخبارية ذات صلة",
+          "وسّع كلمات البحث إلى تعبيرات وصياغات أشمل للموضوع",
+        ],
   };
 }
 
@@ -3880,9 +4105,11 @@ export function buildCatalogWideningFacts(
   access: AccountAccess | null,
   pricingSettings?: unknown,
   webTools?: ReadonlyArray<CatalogEndpoint>,
+  extraSearched?: ReadonlyArray<ReadScope>,
 ): CatalogWideningOptionFact[] {
   const first = weak[0];
   if (!first) return [];
+  const { measured: isMeasured, scopes: allSearched } = collectMeasuredScopes(weak, extraSearched);
   const candidateEp = catalog
     ? candidatesFor(catalog, access, first.step.platform, first.step.capability, 1).find((c) => !needsMissingSession(c))
     : undefined;
@@ -3920,9 +4147,17 @@ export function buildCatalogWideningFacts(
   const searchCandidates = catalog
     ? candidatesFor(catalog, access, first.step.platform, searchCap, 4).filter((c) => !needsMissingSession(c))
     : [];
-  const hasPlatformSearch = catalog ? searchCandidates.length > 0 : true;
+  const searchEp = searchCandidates[0];
+  const searchDisplay = searchEp ? sourceDisplay(searchEp.platform, searchEp.capability ?? null, searchEp.id) : null;
+  const platformAlreadySearchedUnrestricted = isMeasured && allSearched.some(
+    (s) => s.source === null && ((s.platform === first.step.platform && s.capability === searchCap) || (searchDisplay?.scope != null && s.scope === searchDisplay.scope))
+  );
+  const hasPlatformSearch = catalog
+    ? (isMeasured
+      ? Boolean(searchEp && searchEp.platform === first.step.platform && searchEp.capability === searchCap && !platformAlreadySearchedUnrestricted)
+      : searchCandidates.length > 0)
+    : !platformAlreadySearchedUnrestricted;
   if (hasPlatformSearch) {
-    const searchEp = searchCandidates[0];
     const measuredSearch = (first.probedPlatformSearchRows ?? 0) > 0;
     const remainingNeeded = Math.max(1, first.requested - foundCount);
     const epLimitMax = searchEp?.inputs.find((i) => /^(limit|count|max_results|page_size)$/i.test(i.name))?.maximum;
@@ -3941,7 +4176,7 @@ export function buildCatalogWideningFacts(
     });
     const searchKind: "measured" | "up_to" = measuredSearch ? "measured" : "up_to";
     const searchVerb = searchKind === "measured" ? "يضيف نحو" : "يضيف حتى";
-    const searchStem = `ابحث عن الموضوع في كل ${platformName}`;
+    const searchStem = `ابحث عن الموضوع في كل ${searchDisplay?.label_ar ?? platformName}`;
     const searchSuffix = searchQuote
       ? `(${searchVerb} ${countAr(searchRows, noun)}، بحد أقصى ${toArabicDigits(searchQuote.maxChargePoints)} نقطة)`
       : `(${searchVerb} ${countAr(searchRows, noun)})`;
@@ -3998,38 +4233,49 @@ export function buildCatalogWideningFacts(
     const webEp = webTools?.[0]
       ?? (catalog ? candidatesFor(catalog, access, "google_news", "google_news.search", 1)[0] ?? candidatesFor(catalog, access, "web", "web.search", 1)[0] : undefined)
       ?? multiEps.find((e) => e.cost !== undefined);
-    const measuredWeb = (first.probedWebRows ?? 0) > 0;
-    const webRows = measuredWeb
-      ? first.probedWebRows!
-      : Math.min(10, Math.max(5, Math.ceil(first.requested / 2)));
-    const webStep: UnderstoodStep = { ...first.step, platform: webEp?.platform ?? "google_news", capability: webEp?.capability ?? "google_news.search", source: null };
-    const webQuote = priceStageForOption({
-      endpoint: webEp,
-      step: webStep,
-      rows: webRows,
-      rowsPerPage: 10,
-      catalog,
-      access,
-      pricingSettings,
-    });
-    const webNoun = (webEp as any)?.item_noun_ar ? (coerceItemNoun((webEp as any).item_noun_ar) ?? GENERIC_ITEM_NOUN) : GENERIC_ITEM_NOUN;
-    const webKind: "measured" | "up_to" = measuredWeb ? "measured" : "up_to";
-    const webVerb = webKind === "measured" ? "يضيف نحو" : "يضيف حتى";
-    const webStem = "أضف الأخبار وصفحات الويب العامة";
-    const webSuffix = webQuote
-      ? `(${webVerb} ${countAr(webRows, webNoun)}، بحد أقصى ${toArabicDigits(webQuote.maxChargePoints)} نقطة)`
-      : `(${webVerb} ${countAr(webRows, webNoun)})`;
-    out.push({
-      kind: "web_news",
-      stem_ar: webStem,
-      suffix_ar: webSuffix,
-      label_ar: `${webStem} ${webSuffix}`,
-      addable_rows: webRows,
-      estimate_kind: webKind,
-      max_price_points: webQuote ? webQuote.maxChargePoints : null,
-      min_applied: webQuote ? webQuote.minApplied : false,
-      min_charge_points: webQuote ? webQuote.minChargePoints : null,
-    });
+    const webDisplay = webEp ? sourceDisplay(webEp.platform, webEp.capability ?? null, webEp.id) : null;
+    const webScope = webDisplay?.scope ?? null;
+    const newsSearched = isMeasured && allSearched.some((s) => s.source === null && s.scope === "news");
+    const webSearched = isMeasured && allSearched.some((s) => s.source === null && s.scope === "web");
+    const omitWebNews = isMeasured && ((newsSearched && webSearched) || (webScope === "news" && newsSearched) || (webScope === "web" && webSearched));
+    if (!omitWebNews) {
+      const measuredWeb = (first.probedWebRows ?? 0) > 0;
+      const webRows = measuredWeb
+        ? first.probedWebRows!
+        : Math.min(10, Math.max(5, Math.ceil(first.requested / 2)));
+      const webStep: UnderstoodStep = { ...first.step, platform: webEp?.platform ?? "google_news", capability: webEp?.capability ?? "google_news.search", source: null };
+      const webQuote = priceStageForOption({
+        endpoint: webEp,
+        step: webStep,
+        rows: webRows,
+        rowsPerPage: 10,
+        catalog,
+        access,
+        pricingSettings,
+      });
+      const webNoun = (webEp as any)?.item_noun_ar ? (coerceItemNoun((webEp as any).item_noun_ar) ?? GENERIC_ITEM_NOUN) : GENERIC_ITEM_NOUN;
+      const webKind: "measured" | "up_to" = measuredWeb ? "measured" : "up_to";
+      const webVerb = webKind === "measured" ? "يضيف نحو" : "يضيف حتى";
+      const webStem = webScope === "news"
+        ? "أضف مواقع الأخبار"
+        : webScope === "web"
+          ? "أضف صفحات الويب العامة"
+          : "أضف الأخبار وصفحات الويب العامة";
+      const webSuffix = webQuote
+        ? `(${webVerb} ${countAr(webRows, webNoun)}، بحد أقصى ${toArabicDigits(webQuote.maxChargePoints)} نقطة)`
+        : `(${webVerb} ${countAr(webRows, webNoun)})`;
+      out.push({
+        kind: "web_news",
+        stem_ar: webStem,
+        suffix_ar: webSuffix,
+        label_ar: `${webStem} ${webSuffix}`,
+        addable_rows: webRows,
+        estimate_kind: webKind,
+        max_price_points: webQuote ? webQuote.maxChargePoints : null,
+        min_applied: webQuote ? webQuote.minApplied : false,
+        min_charge_points: webQuote ? webQuote.minChargePoints : null,
+      });
+    }
   }
   return out;
 }
@@ -4039,10 +4285,52 @@ export interface ScoutModelOptionInput {
   stem_ar?: string;
 }
 
+const DISALLOWED_WEB_STEM_FOR_WEB = ["أضف الأخبار", "أضف مواقع الأخبار", "أضف الأخبار وصفحات الويب العامة"];
+const DISALLOWED_WEB_STEM_FOR_NEWS = ["أضف صفحات الويب العامة", "أضف الأخبار وصفحات الويب العامة"];
+
+function containsDisplayLabel(stem: string, label: string): boolean {
+  const ns = normDisplayText(stem);
+  const nl = normDisplayText(label);
+  if (!ns || !nl) return false;
+  return findDisplayLabelMatch(ns, nl, 0) !== null;
+}
+
+function validMeasuredStem(
+  kind: string,
+  cleanStem: string,
+  fact: CatalogWideningOptionFact,
+  opts: { allowedDisplayLabels?: ReadonlySet<string>; destLabels?: ReadonlyMap<string, string> },
+): boolean {
+  if (kind === "related_accounts") {
+    return !hasForeignDisplay(cleanStem, opts.allowedDisplayLabels ?? new Set());
+  }
+  if (kind === "platform_search" || kind === "web_news") {
+    const destLabel = opts.destLabels?.get(kind);
+    if (!destLabel) return !hasForeignDisplay(cleanStem, opts.allowedDisplayLabels ?? new Set());
+    if (!containsDisplayLabel(cleanStem, destLabel)) return false;
+    const ns = normDisplayText(cleanStem);
+    const stemAllowed = destLabel === "الويب" && ns.includes(normDisplayText("صفحات الويب العامة"))
+      ? new Set([destLabel, "صفحات الويب"])
+      : new Set([destLabel]);
+    if (hasForeignDisplay(cleanStem, stemAllowed)) return false;
+    if (kind === "web_news") {
+      const banned = fact.stem_ar === "أضف صفحات الويب العامة"
+        ? DISALLOWED_WEB_STEM_FOR_WEB
+        : fact.stem_ar === "أضف مواقع الأخبار"
+          ? DISALLOWED_WEB_STEM_FOR_NEWS
+          : [];
+      if (banned.some((b) => ns.includes(normDisplayText(b)))) return false;
+    }
+    return true;
+  }
+  return true;
+}
+
 export function stampScoutOptionsWithCodeFacts(
   rawOptions: ReadonlyArray<ScoutModelOptionInput | string>,
   wideningFacts: ReadonlyArray<CatalogWideningOptionFact>,
   said: ReadonlyArray<string>,
+  opts?: { measured?: boolean; allowedDisplayLabels?: ReadonlySet<string>; destLabels?: ReadonlyMap<string, string> },
 ): string[] {
   if (wideningFacts.length === 0) return [];
   const factsByKind = new Map<string, CatalogWideningOptionFact>(
@@ -4059,9 +4347,21 @@ export function stampScoutOptionsWithCodeFacts(
     }
     seenKinds.add(rawKind);
     const fact = factsByKind.get(rawKind)!;
-    const cleanStem = rawKind === "take_found" ? fact.stem_ar : (customerSafe(rawStem, 140, said) ?? fact.stem_ar);
+    let cleanStem = rawKind === "take_found" ? fact.stem_ar : (customerSafe(rawStem, 140, said) ?? fact.stem_ar);
+    if (opts?.measured && rawKind !== "take_found" && !validMeasuredStem(rawKind, cleanStem, fact, opts)) {
+      cleanStem = fact.stem_ar;
+    }
     const stampedText = rawKind === "take_found" ? fact.label_ar : (customerSafe(`${cleanStem} ${fact.suffix_ar}`, 140, said) ?? fact.label_ar);
     matchedOptions.push({ kind: rawKind, text: stampedText });
+  }
+
+  if (opts?.measured) {
+    for (const fact of wideningFacts) {
+      if (!seenKinds.has(fact.kind)) {
+        seenKinds.add(fact.kind);
+        matchedOptions.push({ kind: fact.kind, text: fact.label_ar });
+      }
+    }
   }
 
   // Put take_found first when present
@@ -4076,22 +4376,57 @@ export async function scoutQuestion(
   weak: ReadonlyArray<ScoutFinding>,
   input: LlmPlannerInput,
   deps: Pick<LlmPlannerDeps, "model" | "log"> & { catalog?: TregCatalog; access?: AccountAccess | null; pricingSettings?: unknown; webTools?: ReadonlyArray<CatalogEndpoint> },
-  cost: { usd: number }
+  cost: { usd: number },
+  extraSearched?: ReadonlyArray<ReadScope>,
 ): Promise<{ question_ar: string; options_ar: string[] }> {
   const index = deps.catalog ? platformIndex(deps.catalog, deps.access ?? null) : "";
   const said = customerSaidOf(input);
   const customerText = said.join(" ");
   const customerNumbers = numbersWritten(customerText);
-  const wideningFacts = buildCatalogWideningFacts(weak, deps.catalog, deps.access ?? null, deps.pricingSettings, deps.webTools);
+  const { measured: isMeasured, scopes: allSearched } = collectMeasuredScopes(weak, extraSearched);
+  const wideningFacts = buildCatalogWideningFacts(weak, deps.catalog, deps.access ?? null, deps.pricingSettings, deps.webTools, extraSearched);
+  const alreadySearchedLabels = [...new Set(
+    (isMeasured ? allSearched.map((s) => s.label_ar) : weak.map((f) => searchedLabelsOf(f, said))).filter(Boolean)
+  )];
+  const allowedDisplayLabels = new Set<string>(
+    isMeasured
+      ? allSearched.map((s) => s.label_ar).filter(Boolean)
+      : weak.map((f) => searchedLabelsOf(f, said)).filter(Boolean)
+  );
+  const destLabels = new Map<string, string>();
+  const firstWeak = weak[0];
+  if (firstWeak) {
+    const searchCap = `${firstWeak.step.platform}.search.posts`;
+    const searchCand = deps.catalog
+      ? candidatesFor(deps.catalog, deps.access ?? null, firstWeak.step.platform, searchCap, 4).filter((c) => !needsMissingSession(c))[0]
+      : undefined;
+    const searchDest = searchCand
+      ? sourceDisplay(searchCand.platform, searchCand.capability ?? null, searchCand.id)?.label_ar
+      : platformAr(firstWeak.step.platform, firstWeak.step.capability, said);
+    if (searchDest) destLabels.set("platform_search", searchDest);
+
+    const webFact = wideningFacts.find((w) => w.kind === "web_news");
+    if (webFact) {
+      const multiEps = multiProviderEndpoints();
+      const webEp = deps.webTools?.[0]
+        ?? (deps.catalog ? candidatesFor(deps.catalog, deps.access ?? null, "google_news", "google_news.search", 1)[0] ?? candidatesFor(deps.catalog, deps.access ?? null, "web", "web.search", 1)[0] : undefined)
+        ?? multiEps.find((e) => e.cost !== undefined);
+      const webDest = (webEp ? sourceDisplay(webEp.platform, webEp.capability ?? null, webEp.id)?.label_ar : null)
+        ?? (webFact.stem_ar === "أضف مواقع الأخبار" ? "مواقع الأخبار" : webFact.stem_ar === "أضف صفحات الويب العامة" ? "الويب" : null);
+      if (webDest) destLabels.set("web_news", webDest);
+    }
+  }
 
   const facts = {
     customer_words: input.words.slice(-4),
     understanding: u.understanding_ar,
     catalog_index: index || undefined,
+    already_searched: alreadySearchedLabels,
+    offers_left: wideningFacts.filter((w) => w.kind !== "take_found").map((w) => w.stem_ar),
     widening_options: wideningFacts,
     searches: weak.map((f) => ({
       items: f.step.title_ar,
-      platform: platformAr(f.step.platform, f.step.capability, said),
+      platform: searchedLabelsOf(f, said),
       source: f.step.source,
       topic: f.step.topic,
       period: f.step.period && [...numbersWritten(`${f.step.period.from} ${f.step.period.to}`)].some((n) => customerNumbers.has(n)) ? f.step.period : null,
@@ -4106,14 +4441,10 @@ export async function scoutQuestion(
       observed_related_accounts: (f.relatedAccounts ?? []).map((a) => ({ role: a.role, rationale_ar: a.rationale })),
     })),
   };
-  const hasFound = weak.some((f) => f.found > 0);
   const baseFallback = scoutFallbackAr(weak, said, wideningFacts, deps.catalog, deps.access);
-  const fallbackOptions = wideningFacts.length > 0
-    ? wideningFacts.map((w) => w.label_ar)
-    : (hasFound ? baseFallback.options_ar : baseFallback.options_ar.slice(1));
   const fallback = {
     question_ar: baseFallback.question_ar,
-    options_ar: fallbackOptions,
+    options_ar: baseFallback.options_ar,
   };
   const systemPrompt = index
     ? `${SCOUT_SYSTEM}\n\nCATALOG INDEX (platform: capability(number of tools), …):\n${index}`
@@ -4152,19 +4483,27 @@ export async function scoutQuestion(
   parsedOptions.sort((a, b) => (a.kind === "take_found" ? -1 : (b.kind === "take_found" ? 1 : 0)));
 
   const hasTakeFact = factsByKind.has("take_found");
+  const onlyTakeFact = hasTakeFact && wideningFacts.length === 1;
   // Validate by kinds:
-  // When take_found fact is present (found > 0): options must be 2–4 and start with take_found.
-  // When take_found fact is absent (found = 0): options must be 1–3 and contain NO take_found.
-  const validShape = hasTakeFact
-    ? (parsedOptions.length >= 2 && parsedOptions.length <= 4 && parsedOptions[0]?.kind === "take_found")
-    : (parsedOptions.length >= 1 && parsedOptions.length <= 3 && !parsedOptions.some((o) => o.kind === "take_found"));
+  // When take_found is the sole fact: exactly 1 option (take_found).
+  // When take_found is present with widening routes (found > 0): options must be 2–4 and start with take_found.
+  // When take_found is absent (found = 0): options must be 1–3 and contain NO take_found.
+  const validShape = onlyTakeFact
+    ? (parsedOptions.length === 1 && parsedOptions[0]?.kind === "take_found")
+    : hasTakeFact
+      ? (parsedOptions.length >= 2 && parsedOptions.length <= 4 && parsedOptions[0]?.kind === "take_found")
+      : (parsedOptions.length >= 1 && parsedOptions.length <= 3 && !parsedOptions.some((o) => o.kind === "take_found"));
 
   const options_ar = validShape && wideningFacts.length > 0
-    ? stampScoutOptionsWithCodeFacts(parsedOptions, wideningFacts, said)
+    ? stampScoutOptionsWithCodeFacts(parsedOptions, wideningFacts, said, { measured: isMeasured, allowedDisplayLabels, destLabels })
     : fallback.options_ar;
 
+  if (onlyTakeFact) {
+    return { question_ar: fallback.question_ar, options_ar };
+  }
+
   const message = customerSafe(str(answer.message_ar), 700, said);
-  if (!message) return fallback;
+  if (!message) return { question_ar: fallback.question_ar, options_ar };
 
   // Only numbers appearing in customer messages, actual search results (found, examined, sets, relatedAccounts),
   // or widening facts' addable_rows are allowed; prices (max_price_points, min_charge_points) must NOT appear
@@ -4179,8 +4518,18 @@ export async function scoutQuestion(
     ]),
     ...wideningFacts.map((w) => String(w.addable_rows)),
   ]);
+  const legacyOptionsArray = !Array.isArray((answer as any).options)
+    && Array.isArray((answer as any).options_ar)
+    && (answer as any).options_ar.every((x: unknown) => typeof x === "string");
+  const messageAllowedLabels = legacyOptionsArray
+    ? new Set<string>([
+        ...allowedDisplayLabels,
+        ...destLabels.values(),
+        ...(destLabels.get("web_news") === "الويب" ? ["صفحات الويب"] : []),
+      ])
+    : allowedDisplayLabels;
   const foreign = [...numbersWritten(message)].filter((n) => !allowed.has(n));
-  if (foreign.length > 0) {
+  if (foreign.length > 0 || hasForeignDisplay(message, messageAllowedLabels)) {
     deps.log?.(`llm_planner_scout_numbers ${foreign.join(",")}`);
     return { question_ar: fallback.question_ar, options_ar };
   }
@@ -4660,9 +5009,10 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
   const priceOf = (st: PricedStage[]) => priceMissionByCode(stagePriceInputs(st), { settings: listed?.settings ?? pricingSettings as MissionPricingSettings | undefined });
   // THE CHEAPER DEFAULT (D-0456): each split stage starts on the side whose price is the lower one at the planned count (free-only while it is not above today's card)
   if (stages.some((st) => st.paid_sources)) stages.splice(0, stages.length, ...cheaperPaidSourcesDefault({ stages } as PricedPlan, priceOf).stages);
+  const usedByKey = new Map(used.map((b) => [b.step.key, b]));
   const price = priceOf(stages);
   const counts = stages.filter((s) => s.deliver).map((s) => `${s.title_ar}: ${toArabicDigits(s.planned_rows)}`).join("، ");
-  const platforms = [...new Set(steps.map((b) => platformAr(b.step.platform, b.step.capability, said)))].join(" و");
+  const platforms = [...new Set(used.map((b) => endpointLabelAr(b.option.endpoint, b.step.platform, b.step.capability)))].join(" و");
   const understood = customerSafe(trimEdges(impersonalAr(u.understanding_ar), isSentenceTail, "end"), 300, said) ?? `نجمع ${stages.filter((s) => s.deliver).map((s) => s.title_ar).join(" و")} من ${platforms} كما طلبت`;
   const summary = `${understood}. ${counts ? `العدد المخطط: ${counts}.` : ""}`.trim();
   const widened = listed ? stages.some((s) => s.engine?.alternatives?.length) : used.some((b) => b.option.more.length > 0 || b.second !== undefined || (b.webFallbacks?.length ?? 0) > 0);
@@ -4705,11 +5055,19 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       constraints: constraintsByStage,
       llm: {
         understanding_ar: u.understanding_ar,
-        request_parts_ar: requestPartsAr(u.steps, said),
-        steps: u.steps.map((s) => ({
-          key: s.key, platform: s.platform, capability: s.capability, source: s.source, topic: s.topic, period: s.period, terms: s.search_terms,
-          language: s.language ?? null, country: s.country ?? null, exclude: s.exclude ?? [],
-        })),
+        request_parts_ar: requestPartsAr(u.steps.map((s) => {
+          const b = usedByKey.get(s.key);
+          return b ? { ...s, platform: b.option.endpoint.platform, capability: b.option.endpoint.capability ?? s.capability, endpointId: b.option.endpoint.id } : s;
+        }), said),
+        steps: u.steps.map((s) => {
+          const b = usedByKey.get(s.key);
+          return {
+            key: s.key, platform: s.platform, capability: s.capability,
+            ...(b ? { displaySource: { platform: b.option.endpoint.platform, capability: b.option.endpoint.capability ?? null, endpointId: b.option.endpoint.id } } : {}),
+            source: s.source, topic: s.topic, period: s.period, terms: s.search_terms,
+            language: s.language ?? null, country: s.country ?? null, exclude: s.exclude ?? [],
+          };
+        }),
       },
     } as PricedPlan["compiled"],
   } as PricedPlan;
