@@ -2267,7 +2267,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   // 2-4. EVERY STEP, parents first (the model's order already is: a parent must be an earlier step)
   // the gateway samples one tool LLM_PLANNER_MAX_SAMPLES_PER_SOURCE times for ALL steps of the plan and for the plan after an answer: a page reached by count never takes what those need (one page and MAX_SCOUT_SETS wordings each)
   const samplesOf = new Map<string, number>();
-  let laterSteps = 0;
+  let laterSteps = new Map<string, number>();
   const gatewayProbe = deps.probe;
   deps = {
     ...deps,
@@ -2276,7 +2276,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       if (r.ok && r.rows_in_page > 0) samplesOf.set(endpointId, (samplesOf.get(endpointId) ?? 0) + 1);
       return r;
     },
-    countedRoom: (endpointId) => (samplesOf.get(endpointId) ?? 0) + 1 + (1 + MAX_SCOUT_SETS) * (1 + laterSteps) <= LLM_PLANNER_MAX_SAMPLES_PER_SOURCE,
+    countedRoom: (endpointId) => (samplesOf.get(endpointId) ?? 0) + 1 + (1 + MAX_SCOUT_SETS) * (1 + (laterSteps.get(endpointId) ?? 0)) <= LLM_PLANNER_MAX_SAMPLES_PER_SOURCE,
   };
   const outerDeps = deps;
   const outerProbe = deps.probe;
@@ -2307,7 +2307,14 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   };
   const loopSteps = u.steps;
   for (const step of loopSteps) {
-    laterSteps = loopSteps.slice(loopSteps.indexOf(step) + 1).filter((x) => x.platform === step.platform).length;
+    laterSteps = new Map<string, number>();
+    for (const x of loopSteps.slice(loopSteps.indexOf(step) + 1)) {
+      const options = candidatesFor(outerDeps.catalog, outerDeps.access, x.platform, x.capability, 8, {
+        alsoSearch: Boolean(x.source && x.topic && !x.parent), hasSource: Boolean(x.source && !x.parent),
+        web: outerDeps.webTools, parsers: outerDeps.parserTools,
+      });
+      for (const id of new Set(options.map((e) => e.id))) laterSteps.set(id, (laterSteps.get(id) ?? 0) + 1);
+    }
     let stepScopes = searchedByStep.get(step.key);
     if (!stepScopes) {
       stepScopes = new Map<string, ReadScope>();
@@ -2397,7 +2404,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           ...restoredContact,
           carryKeys: [...snap.carryKeys],
           ...(step.country ? { placeKeys: [...(snap.placeKeys ?? [])] } : {}),
-          ...(applyPeriodRules ? (snap.ownDateKeys !== undefined ? { ownDateKeys: [...snap.ownDateKeys] } : snap.sampleRows.length > 0 ? { ownDateKeys: ownDateKeysOf(snap.sampleRows, snap.columns, periodNowMs) } : {}) : {}),
+          ...(applyPeriodRules ? (snap.ownDateKeys !== undefined ? { ownDateKeys: [...snap.ownDateKeys] } : snap.sampleRows.length > 0 ? { ownDateKeys: ownDateKeysOf(snap.sampleRows, snap.columns, periodNowMs).filter((k) => snap.columns.some((c) => c.key === k) || snap.carryKeys.includes(k)) } : {}) : {}),
           sampleRows: snap.sampleRows.map((r) => ({ ...r })),
           sample: restoredSample,
           rowsPerPage: Math.max(1, snap.rowsPerPage),
@@ -2768,11 +2775,17 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
 
           const nextParams = { ...got.option.params, [cursorKey]: got.counted ? countedInput(got.option.endpoint, cursorKey, currentCursor) : currentCursor };
           const rNext = await callProbeWithTimeout(stepDeps.probe, got.option.endpoint.id, nextParams, probeTimeoutMsOf(got.option.endpoint, stepDeps.probeTimeoutMs));
-          if (!rNext.ok) break;
+          if (!rNext.ok) {
+            if (got.counted) { got.unread = true; got.nextCursor = null; }
+            break;
+          }
           cursorPagesProbed += 1;
           if (rNext.call_id) { got.callIds.push(rNext.call_id); probeCallCount += 1; }
           const nextPage = await deps.readPage(rNext.call_id);
-          if (!nextPage) break;
+          if (!nextPage) {
+            if (got.counted) { got.unread = true; got.nextCursor = null; }
+            break;
+          }
           const nextRows = runMap(mapCode, nextPage);
           // a counted position that brings nothing new (empty, or page 1 again) is the end of the source
           if (got.counted && nextRows.every((r) => examinedKeys.has(rowKeyOf(r)))) {
@@ -3824,7 +3837,7 @@ function smallerFundedTarget(plan: PricedPlan, stage: PricedStage, capPoints?: n
 export async function scoutYield(
   a: { option: ToolOption; mapCode: string; firstRows: ReadonlyArray<Record<string, unknown>>; hasMore: boolean; nextCursor?: string | null; otherHasMore?: boolean; counted?: boolean; unread?: boolean; extraRows?: ReadonlyArray<Record<string, unknown>>; requested: number; initialMeasured?: number;
        onSample?: (firstParams: Record<string, unknown>, rows: ReadonlyArray<Record<string, unknown>>, chargedUsd: number) => void },
-  deps: Pick<LlmPlannerDeps, "probe" | "readPage" | "log"> & Partial<Pick<LlmPlannerDeps, "catalog" | "countedRoom">>,
+  deps: Pick<LlmPlannerDeps, "probe" | "readPage" | "log"> & Partial<Pick<LlmPlannerDeps, "catalog" | "countedRoom" | "probeTimeoutMs">>,
 ): Promise<{ found: number; exhausted: boolean; sets: number }> {
   const ids = new Set<string>([...a.firstRows, ...(a.extraRows ?? [])].map(rowKeyOf));
   const reviewed = missionPageOf(a.option.endpoint.id);
@@ -3838,7 +3851,10 @@ export async function scoutYield(
   // a refused or failed measurement (the gateway lets planning sample a source twice) ends the measuring: what was gathered before it decides, provided at least one more search was read than the first
   const stopped = (): { found: number; exhausted: boolean; sets: number } => ({ found: ids.size, exhausted: !unread && !reviewed && measured >= 1 && ids.size < Math.max(1, Math.ceil(a.requested * SCOUT_SHORT_SHARE)), sets });
   const read = async (params: Record<string, unknown>, firstParams: Record<string, unknown>, byPosition = false): Promise<{ ok: true; rows: Array<Record<string, unknown>>; next: string | null; counted?: boolean } | { ok: false; transient?: boolean }> => {
-    const r = await deps.probe(a.option.endpoint.id, sealJobSize(a.option.endpoint, params, a.requested));
+    const sealed = sealJobSize(a.option.endpoint, params, a.requested);
+    const r = await (byPosition
+      ? callProbeWithTimeout(deps.probe, a.option.endpoint.id, sealed, probeTimeoutMsOf(a.option.endpoint, deps.probeTimeoutMs))
+      : deps.probe(a.option.endpoint.id, sealed));
     sets += 1;
     if (!r.ok) {
       const status = Number((r as any).http_status);
