@@ -18,7 +18,7 @@ import { ingestRows } from "../agent/src/items/ingest";
 import { createReviewer } from "../agent/src/review";
 import { runExecution, runPlanning, type RunnerDeps } from "../agent/src/runMission";
 import { countProofFromWords, seedCountConfirmation } from "./helpers/countSeed";
-import { acceptedAvailableAr } from "../agent/src/llmPlanner/planner";
+import { acceptedAvailableAr, FUNDED_COUNTRY_ONLY_AR, FUNDED_NO_PLACE_AR } from "../agent/src/llmPlanner/planner";
 import { requestDigestOf, type CountProof } from "../src/lib/agentMission/countEvidence";
 import { DEFAULT_PEOPLE_PER_PARENT } from "../src/lib/agentMission/quantity";
 import { normalizeDigits, toArabicDigits } from "../src/lib/arabicDigits";
@@ -2683,5 +2683,36 @@ describe("DT-20261219-r6-partial-rest PR-2: the count the customer confirmed, th
     expect(world.mission().summary_ar).toBe("تعذّر قراءة رصيدك الآن، فلم نرسل أي بحث. أرسل الطلب بعد قليل. لم يُخصم منك شيء.");
     expect(world.sends).toEqual([]);
     noMoneyP(world);
+  });
+});
+
+describe("DT-20270102-company-city-loss: a paid company search names no city, and the card says so before approval", () => {
+  const ind = { key: "industries", values: ["Software Development"], said: "برمجيات" };
+  const indTie = tie("industries", "Software Development", "برمجيات");
+  const egypt = tie("headquarters_countries", "Egypt", "القاهرة", "مصر");
+  const understood = { decision: "plan", understanding_ar: "شركات برمجيات", steps: [{ key: "companies", title_ar: "شركات البرمجيات", platform: "companies", capability: "companies.search", deliver: true, count: { total: 25 }, search_terms: ["برمجيات"] }] };
+  const request = "عايز ٢٥ شركة برمجيات في القاهرة";
+
+  it.each([
+    ["both reads miss the city and name no country", request, [ind], { industries: ["Software Development"] }, [indTie], FUNDED_NO_PLACE_AR],
+    ["both reads answer the city with its country", request, [ind, { key: "headquarters_countries", values: ["Egypt"], said: "القاهرة" }], { industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, egypt], FUNDED_COUNTRY_ONLY_AR],
+    ["the customer named only a country", "عايز ٢٥ شركة برمجيات في مصر", [ind, { key: "headquarters_countries", values: ["Egypt"], said: "مصر" }], { industries: ["Software Development"], headquarters_countries: ["Egypt"] }, [indTie, tie("headquarters_countries", "Egypt", "مصر", "مصر")], FUNDED_COUNTRY_ONLY_AR],
+  ] as const)("%s → the card says how far the place goes, before and after approval", async (_case, asked, conditions, filters, ties, line) => {
+    const world = await plan({ request: asked, understanding: understood, conditions: { conditions }, toolChoice: funded({ ...filters }, [...ties]) });
+    expect(customerLines(world).lines).toContain(line);
+    expect(world.paid().map((send) => send.params)).toEqual([{ filters, limit: 10, offset: 0 }]);
+    const price = world.mission().plan!.price;
+    await approve(world);
+    expect(world.mission().plan!.price).toEqual(price);
+    expect(customerLines(world).lines).toContain(line);
+  });
+
+  it("a lookup of one named company carries neither line", async () => {
+    const world = await plan({ endpointId: ENRICH, rows: 1, params: { domain: "stripe.com" }, request: "هات بيانات شركة stripe.com",
+      sample: () => ({ body: { found: true, company: { ...company(0), org_domain: "stripe.com" } }, micros: 900 }) });
+    const { lines } = customerLines(world);
+    expect(world.mission().status).toBe("plan_ready");
+    expect(lines).not.toContain(FUNDED_COUNTRY_ONLY_AR);
+    expect(lines).not.toContain(FUNDED_NO_PLACE_AR);
   });
 });

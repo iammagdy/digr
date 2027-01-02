@@ -1592,6 +1592,9 @@ async function planFundedCompany(input: LlmPlannerInput, understanding: Understa
 /** F-A2 (D-0539): the funded route's honest refusals when not even one row fits (runMission adds «لم يُخصم منك شيء.»). */
 const FUNDED_NO_FIT_AR = "رصيدك المتاح لا يكفي لحجز أصغر عدد من هذا الطلب، فلم نرسل أي بحث. اشحن رصيدك ثم أرسل الطلب من جديد";
 const FUNDED_BALANCE_UNREAD_AR = "تعذّر قراءة رصيدك الآن، فلم نرسل أي بحث. أرسل الطلب بعد قليل";
+/** DT-20270102-company-city-loss: the reviewed company search names no city, whatever the models read in the request, so the card says so before approval. */
+export const FUNDED_COUNTRY_ONLY_AR = "هذا البحث يحدد المكان بالدولة فقط، لا بالمدينة أو المنطقة. إن طلبت مكانًا أدق فقد تصلك شركات من أماكن أخرى، فلا تعتمد الخطة إن كان هذا شرطًا أساسيًا لك.";
+export const FUNDED_NO_PLACE_AR = "هذا البحث غير محدد بمكان. إن طلبت مكانًا معينًا فقد تصلك شركات من أماكن أخرى، فلا تعتمد الخطة إن كان هذا شرطًا أساسيًا لك.";
 
 async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Understanding, deps: LlmPlannerDeps, cost: { usd: number }): Promise<LlmPlanResult | { skip: FundedSkipReason; requestedConditions?: FundedCondition[] }> {
   const step = understanding.steps[0];
@@ -1835,6 +1838,11 @@ async function fundedCompanyRoute(input: LlmPlannerInput, understanding: Underst
   // D-0308 R1: the card names the one value sent and the held ones, before any charge
   const heldNote = offer ? heldNoteOf(sentLabels, heldLabels, customerSaidOf(input)) : null;
   if (heldNote) plan.notes_ar = [...(plan.notes_ar ?? []), heldNote];
+  // DT-20270102-company-city-loss: a searched list says how far its place goes (a lookup of one named company has no place); text only, after the price
+  if (sizeKey && filterKey && isObj(params[filterKey])) {
+    const kinds = Object.keys(params[filterKey] as Record<string, unknown>).map((key) => CONDITION_KIND_OF_FILTER[key]);
+    if (!kinds.includes("city")) plan.notes_ar = [...(plan.notes_ar ?? []), kinds.includes("location") ? FUNDED_COUNTRY_ONLY_AR : FUNDED_NO_PLACE_AR];
+  }
   // DT-20261205-size-one-pr (D-0468 r4a b): the card that prices fewer than the confirmed count says so, in the existing «accepted what exists» line (asked N, the source has M)
   if (acceptedShort) plan.assumptions_ar = [...(plan.assumptions_ar ?? []), acceptedAvailableAr(acceptedShort.requested, stage.title_ar, acceptedShort.found)];
   return { kind: "plan", plan, understanding, costUsd: cost.usd, fundedSchedule: schedule, ...(offer ? { fundedOffer: offer } : {}), ...(disclosedUnavailable.length > 0 ? { disclosed_unavailable: disclosedUnavailable } : {}) };
