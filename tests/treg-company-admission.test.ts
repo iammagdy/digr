@@ -3023,4 +3023,13 @@ describe("a paid company card edited before approval", () => {
     expect(digest([{ range: { max: 50, min: 10 }, days: null, value: "ar", kind: "language" }])).toBe(digest(filters));
     for (const changed of [{ ...entry, value: "en" }, { ...entry, days: 30 }, { ...entry, range: { min: 10, max: 60 } }]) expect(digest([changed])).not.toBe(digest(filters));
   });
+
+  it.each([5, 11, 31])("edited to %i rows: the same price and schedule as a card planned at that count", async (n) => {
+    const fresh = await plan({ rows: n, missionId: "msn_fresh" });
+    const world = await plan({ rows: 25 });
+    expect((await edit(world, { count: n })).ok).toBe(true);
+    const schedule = async (w: typeof world) => JSON.parse((await w.store.getFile(w.id, `state/funded-plan/${fundedPlanScope(w.mission().plan!, USER_ID)}.json`))!).schedule;
+    expect(world.mission().plan!.price).toEqual(fresh.mission().plan!.price);
+    expect(await schedule(world)).toEqual(await schedule(fresh));
+  });
 });
