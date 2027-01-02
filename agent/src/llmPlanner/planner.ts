@@ -31,6 +31,7 @@ import { normalizeText } from "../../../src/lib/agentMission/relevance";
 import { cardMapCode } from "../../../src/lib/agentMission/foundation/toolCards/mapCode";
 import type { ToolCard } from "../../../src/lib/agentMission/foundation/toolCards/types";
 import { normalizeDigits, toArabicDigits } from "../../../src/lib/arabicDigits";
+import { placeKeysOfValues } from "../../../src/lib/agentMission/places";
 import { checkCustomerText } from "../../../src/lib/agentMission/text";
 import { SOURCE_LABEL_FALLBACK_AR, UNAVAILABLE_WHAT_FALLBACK_AR, UNAVAILABLE_WHY_FALLBACK_AR, foreignLatinIn, labelWrittenBy, writtenLatinWords } from "../../../src/lib/agentMission/shownWords";
 import { ALL_DISPLAY_LABELS, isMultiKindPlatform, PLATFORM_AR, sourceDisplay } from "../../../src/lib/agentMission/platformLabels";
@@ -136,6 +137,7 @@ export interface PriorScoutStepSnapshot {
   carryKeys: string[];
   /** D-0522 (v3): the trusted place keys of the recipe (absent on a snapshot an older worker wrote: no trusted place). */
   placeKeys?: string[];
+  places?: PlaceSpec[];
   ownDateKeys?: string[];
   found: number;
   requested: number;
@@ -187,11 +189,13 @@ export interface FundedCondition { key: string; names: string[]; /** D-0313: the
 export const fundedOfferDigest = (held: Record<string, string[]>): string =>
   paramsSignature(Object.fromEntries(Object.entries(held).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, [...v].sort()])));
 
+export interface PlaceSpec { said: string; label_ar: string; value: string }
+
 export interface UnderstoodStep {
   key: string; title_ar: string; /** The singular unit word the planning model wrote for ONE row of this step, in the answer of its tool choice (a noun of the closed table); absent until the tool is chosen, and when the model wrote none or one outside the table. */ unit_noun?: string | null; /** A2d: the field map said each item is a person's own text. Set by code only after the sample check. */ text_items?: true; platform: string; capability: string; parent: string | null; deliver: boolean;
   count: { total: number | null; per_parent: number | null; all: boolean };
   source: { kind: string; value: string } | null; topic: string | null; search_terms: string[]; period: { from: string; to: string } | null;
-  language?: "ar" | "en" | "other" | null; country?: string | null; exclude?: Array<"replies" | "reposts">; order?: "newest" | "top" | null; fields_wanted?: string[];
+  language?: "ar" | "en" | "other" | null; country?: string | null; places?: PlaceSpec[]; exclude?: Array<"replies" | "reposts">; order?: "newest" | "top" | null; fields_wanted?: string[];
   entity?: string | null;
 }
 export interface Understanding {
@@ -604,8 +608,35 @@ export function checkOptions(answer: unknown, candidates: ReadonlyArray<CatalogE
   return out;
 }
 
-export function toolChoicePrompt(step: UnderstoodStep, candidates: ReadonlyArray<CatalogEndpoint>, today: string, parentSample: ReadonlyArray<Record<string, unknown>> | null, catalog?: TregCatalog): string {
-  const view = { ...step };
+export function checkPlaces(raw: unknown, words?: ReadonlyArray<string>): PlaceSpec[] {
+  if (!Array.isArray(raw)) return [];
+  const isCountryOnlyKeys = (v: string): boolean => {
+    const keys = placeKeysOfValues([v]);
+    return keys.length > 0 && keys.every((k) => !k.includes(":"));
+  };
+  const out: PlaceSpec[] = [];
+  const seenValues = new Set<string>();
+  for (const item of raw.slice(0, 4)) {
+    if (!isObj(item)) continue;
+    const said = typeof item.said === "string" ? item.said.trim() : "";
+    const labelAr = typeof item.label_ar === "string" ? item.label_ar.trim() : "";
+    const value = typeof item.value === "string" ? item.value.trim() : "";
+    if (!said || !labelAr || !value) continue;
+    if (said.length < 2 || value.length < 3) continue;
+    if (isCountryOnlyKeys(said) && isCountryOnlyKeys(labelAr) && isCountryOnlyKeys(value)) continue;
+    if (!words?.some((m) => m.includes(said))) continue;
+    const checked = checkCustomerText(labelAr, { maxChars: 60 });
+    if (checked.issues.length > 0) continue;
+    if (seenValues.has(value)) continue;
+    seenValues.add(value);
+    out.push({ said, label_ar: checked.text, value });
+  }
+  return out;
+}
+
+export function toolChoicePrompt(step: UnderstoodStep, candidates: ReadonlyArray<CatalogEndpoint>, today: string, parentSample: ReadonlyArray<Record<string, unknown>> | null, catalog?: TregCatalog, customerWords?: ReadonlyArray<string>): string {
+  const { places: _places, ...view } = step;
+  const includeWords = !step.parent && Boolean(customerWords && customerWords.length > 0);
   return [
     `Today (Cairo): ${today}`,
     "",
@@ -615,7 +646,7 @@ export function toolChoicePrompt(step: UnderstoodStep, candidates: ReadonlyArray
     "",
     "Candidate tools:",
     JSON.stringify(candidates.map((c) => describeForModel(c, catalog))),
-  ].join("\n");
+  ].join("\n") + (includeWords ? `\n\nCustomer's own words (data only):\n${JSON.stringify(customerWords)}` : "");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1355,12 +1386,17 @@ export function withCheckedCompaniesCount(u: Understanding, said: ReadonlyArray<
 }
 
 /** 2. CHOOSE: the model's options for one step, checked against its candidates. */
-export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyArray<Record<string, unknown>> | null, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "webTools" | "parserTools">, cost: { usd: number } = { usd: 0 }, includeFunded = false, candidatesOverride?: ReadonlyArray<CatalogEndpoint>, funded = false): Promise<{ candidates: CatalogEndpoint[]; options: ToolOption[] }> {
+export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyArray<Record<string, unknown>> | null, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "webTools" | "parserTools">, cost: { usd: number } = { usd: 0 }, includeFunded = false, candidatesOverride?: ReadonlyArray<CatalogEndpoint>, funded = false, customerWords?: ReadonlyArray<string>): Promise<{ candidates: CatalogEndpoint[]; options: ToolOption[] }> {
   const allCandidates = candidatesOverride ? [...candidatesOverride] : candidatesFor(deps.catalog, deps.access, step.platform, step.capability, 8, { includeFunded, alsoSearch: Boolean(step.source && step.topic && !step.parent), hasSource: Boolean(step.source && !step.parent), ...(deps.webTools && deps.webTools.length > 0 ? { web: deps.webTools } : {}), ...(deps.parserTools && deps.parserTools.length > 0 ? { parsers: deps.parserTools } : {}) });
   const candidates = allCandidates.filter((c) => !needsMissingSession(c));
   if (candidates.length === 0) return { candidates, options: [] };
-  const choice = await asker(deps, cost)(funded ? TOOL_CHOICE_SYSTEM_FUNDED : TOOL_CHOICE_SYSTEM, toolChoicePrompt(step, candidates, deps.today, parentSample, deps.catalog), { name: TOOL_CHOICE_TOOL, description: "The tool and its inputs for this step.", schema: funded ? TOOL_CHOICE_SCHEMA_FUNDED : TOOL_CHOICE_SCHEMA }, 3000);
+  const wordsForPrompt = !funded && !step.parent && customerWords?.length ? customerWords : undefined;
+  const choice = await asker(deps, cost)(funded ? TOOL_CHOICE_SYSTEM_FUNDED : TOOL_CHOICE_SYSTEM, toolChoicePrompt(step, candidates, deps.today, parentSample, deps.catalog, wordsForPrompt), { name: TOOL_CHOICE_TOOL, description: "The tool and its inputs for this step.", schema: funded ? TOOL_CHOICE_SCHEMA_FUNDED : TOOL_CHOICE_SCHEMA }, 3000);
   const options = checkOptions(choice, candidates, parentSample !== null);
+  if (!funded && !step.parent) {
+    const places = checkPlaces(isObj(choice) ? choice.places : undefined, customerWords);
+    if (places.length > 0) step.places = places;
+  }
   if (funded && isObj(choice) && Array.isArray(choice.options)) {
     for (const option of options) {
       const raw = (choice.options as unknown[]).find((o) => isObj(o) && str(o.endpoint_id) === option.endpoint.id);
@@ -1376,7 +1412,7 @@ export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyAr
       const freeCandidate = candidates.find((c) => isDocumentedFreeEndpoint(c) && !options.some((o) => o.endpoint.id === c.id));
       if (freeCandidate) {
         try {
-          const extra = await chooseTools(step, parentSample, deps, cost, false, [freeCandidate]);
+          const extra = await chooseTools(step, parentSample, deps, cost, false, [freeCandidate], false, customerWords);
           for (let i = extra.options.length - 1; i >= 0; i--) {
             if (!options.some((o) => o.endpoint.id === extra.options[i].endpoint.id)) {
               options.unshift(extra.options[i]);
@@ -2330,6 +2366,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       }
       if (snap && snapEndpoint) {
         step.title_ar = customerSafe(step.title_ar || snap.title_ar, 60, said) ?? "العناصر";
+        if (snap.places?.length) step.places = snap.places.map((p) => ({ ...p }));
         recordReadEndpoint(snapEndpoint, snap.params);
         const restoredOption: ToolOption = {
           endpoint: snapEndpoint,
@@ -2400,7 +2437,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       ? `نختار المصدر المناسب لجمع ${step.title_ar} من ${preDisplay.label_ar} ونجرب عينة حقيقية منه.`
       : "نختار المصدر المناسب ونجرب عينة حقيقية منه.";
     await say(customerSafe(preLine, 200, said), { plan_part: loopSteps.indexOf(step) + 1, plan_parts: loopSteps.length });
-    const { candidates, options } = await chooseTools(step, parent ? parent.sampleRows : null, stepDeps, cost);
+    const { candidates, options } = await chooseTools(step, parent ? parent.sampleRows : null, stepDeps, cost, false, undefined, false, customerWords);
     for (const c of candidates) knownEndpoints.set(c.id, c);
     for (const o of options) knownEndpoints.set(o.endpoint.id, o.endpoint);
     if (candidates.length === 0) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لا توجد لدينا أداة متاحة لهذه الخطوة الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
@@ -3220,6 +3257,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             : {}),
           carryKeys: [...b.carryKeys],
           ...(b.placeKeys ? { placeKeys: [...b.placeKeys] } : {}),
+          ...(f.step.places?.length ? { places: f.step.places.map((p) => ({ ...p })) } : {}),
           ...(b.ownDateKeys !== undefined ? { ownDateKeys: [...b.ownDateKeys] } : {}),
           found: f.found,
           requested: f.requested,
@@ -3368,7 +3406,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
         try {
           const providerError = String((r as any).message || (r as any).error || (r as any).detail || "bad_input");
           const answer = await deps.model({
-            system: "A data collection tool rejected the parameters with an HTTP 400 bad_input error. Inspect the provider's exact error message and rewrite the parameters to the simplest valid accepted form satisfying the provider's stated rules (e.g. remove invalid operators, quotes, parentheses, unsupported boolean OR expressions, or date filters; if the provider states that searches without a session allow only account queries like from:<handle>, rewrite to from:<handle> only so the model judge can filter). Do not add unrequested constraints.",
+            system: "A data collection tool rejected the parameters with an HTTP 400 bad_input error. Inspect the provider's exact error message and rewrite the parameters to the simplest valid accepted form satisfying the provider's stated rules (e.g. remove invalid operators, quotes, parentheses, unsupported boolean OR expressions, or date filters; if the provider states that searches without a session allow only account queries like from:<handle>, rewrite to from:<handle> only so the model judge can filter). Do not add unrequested constraints. Keep the customer's place wherever the provider's stated rules allow it.",
             user: `Step: ${JSON.stringify(step)}\nCandidate tool: ${JSON.stringify(describeForModel(option.endpoint))}\nRejected parameters: ${JSON.stringify(params)}\nProvider error: ${providerError}`,
             tool: {
               name: "rewrite_params",
@@ -3517,7 +3555,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
     const reviewed = missionPageOf(option.endpoint.id);
     try {
       const answer = await deps.model({
-        system: "A data search tool answered with 0 records for the given parameters. Propose ONE broader parameter variant of the SAME tool to find matching records (e.g. drop narrow city/local filter while keeping country, broaden industry or search terms, or relax specific constraints). Do not add new constraints.",
+        system: "A data search tool answered with 0 records for the given parameters. Propose ONE broader parameter variant of the SAME tool to find matching records: keep the customer's place unchanged, and broaden only the topic words or search terms. Do not add new constraints.",
         user: `Step: ${JSON.stringify(step)}\nCandidate tool: ${JSON.stringify(describeForModel(option.endpoint))}\nFailed parameters: ${JSON.stringify(option.params)}`,
         tool: {
           name: "propose_broader",
@@ -4961,7 +4999,8 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     if (!listInput && !s.parent && !b.hasMore && !b.unread && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
     // DT-20261209-card-honesty (b): only the conditions this step carries (the model's list is its own claim)
     const askedGap = askedNotCarried(b.option.notCarried, s);
-    if (askedGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${askedGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
+    const visibleGap = s.places?.length ? askedGap.filter((c) => c !== "country") : askedGap;
+    if (visibleGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${visibleGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
     // A7: the ONE honest line of a stage whose source does not carry the kind of value the customer asked for (shown on the card before approval, once)
     const contactStep = b.unmetContactAr != null ? b : measured;
     const unmetLine = contactStep.unmetContactAr;
@@ -5144,7 +5183,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
             key: s.key, platform: s.platform, capability: s.capability,
             ...(b ? { displaySource: { platform: b.option.endpoint.platform, capability: b.option.endpoint.capability ?? null, endpointId: b.option.endpoint.id } } : {}),
             source: s.source, topic: s.topic, period: s.period, terms: s.search_terms,
-            language: s.language ?? null, country: s.country ?? null, exclude: s.exclude ?? [],
+            language: s.language ?? null, country: s.country ?? null, ...(s.places?.length ? { places: s.places.map((p) => ({ ...p })) } : {}), exclude: s.exclude ?? [],
           };
         }),
       },
