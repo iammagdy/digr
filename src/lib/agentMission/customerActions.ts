@@ -18,6 +18,8 @@ import { latestBeat, workerAlive } from "./heartbeat";
 import { userWillBeEmailed } from "./emailEligibility";
 import { fixedCountBasket, reducibleCountBasket, PAID_SOURCES_REQUIRED_AR, sampleBasketOf, samplePinOf, stripPin, type PricedPlan, type PricedStage } from "./plan";
 import { applyPlanEdits, paidSourcesPreview } from "./planEdit";
+import { carryFundedProof, isFundedStage, readFundedProof } from "./fundedScope";
+import { loadTregCatalog } from "../treg/catalog";
 import { resealCapabilitySelection } from "./capabilities/selection";
 import { affordableVersionOf, publicPlanOf, sampleVersionOf, type SampleOffer } from "./overLimit";
 import { readTrialStanding, type TrialStanding } from "../server/spendGate/trialGate";
@@ -456,6 +458,9 @@ export async function approveForCustomer(client: any, input: { id: string; userI
   }
   // DT-20261213-trial-points C4a (HoCR C2 P2-1, CTO D-0624): sample terms are only for an account that is STILL a trial in enforce. A customer who has since topped up (or whose standing is blocked or
   // unknown) is never held N rows at sample terms: the card is quoted again as today's full card, saved, and the approval is refused with no money call. A card without a sample pin reads nothing here
+  // a paid company card whose stored schedule does not match it is refused BEFORE any price, wallet or money call (nothing is held): the worker would refuse it after the hold
+  const staleCard = await fundedCardRefusal(client, snapshot.id, input.userId, snapshot.plan as PricedPlan);
+  if (staleCard) return bad(409, staleCard);
   if ((snapshot.plan as PricedPlan).price_pin?.kind === "sample" && !(await stillEnforceTrial(client, input.userId))) return requoteSample(client, snapshot);
   const price = checkedPrice(snapshot.plan);
   if (!price) return bad(409, APPROVE_MESSAGES.plan_changed);
@@ -543,6 +548,8 @@ export async function editPlanForCustomer(client: any, input: { id: string; user
   const version = approvalVersionOf(mission);
   if (input.requireApprovalVersion && !matchesApprovalVersion(input.approvalVersion, version)) return staleApproval();
   const plan = mission.plan as PricedPlan;
+  const stale = await fundedCardRefusal(client, mission.id, input.userId, plan);
+  if (stale) return bad(409, stale);
   // C2: any customer edit drops the sample pin (only the server's `smaller` writes one): the edited card is priced as today
   const prepared = await preparePlanEdit(client, input.id, stripPin(plan), input.edits);
   if (!prepared.ok) return prepared;
@@ -577,6 +584,8 @@ export async function previewPlanEditForCustomer(client: any, input: { id: strin
   if (hasAddonMarker(mission)) return bad(409, ADDON_ROW_REFUSAL_AR);
   if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
   if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, CONTINUATION_FIXED_AR);
+  const stale = await fundedCardRefusal(client, mission.id, input.userId, mission.plan as PricedPlan);
+  if (stale) return bad(409, stale);
   const prepared = await preparePlanEdit(client, input.id, stripPin(mission.plan as PricedPlan), input.edits);
   if (!prepared.ok) return prepared;
   const { edited } = prepared;
@@ -644,9 +653,21 @@ async function requoteSample(client: any, mission: ApprovalSnapshot): Promise<Cu
   return bad(409, SAMPLE_REQUOTED_AR);
 }
 
-function saveReadyPlan(client: any, mission: ApprovalSnapshot, plan: PricedPlan) {
+export const FUNDED_CARD_STALE_AR = "تعذّر اعتماد هذه الخطة أو تعديلها بسبب خطأ عندنا، ولم يُخصم منك شيء. اكتب طلبك من جديد لنجهّز لك خطة صحيحة.";
+export const FUNDED_CARD_UNREAD_AR = "تعذّر التحقق من الخطة الآن، ولم يُخصم منك شيء. أعد المحاولة بعد قليل.";
+
+/** Null: the card has no paid company stage, or its schedule is stored for exactly this card. */
+async function fundedCardRefusal(client: any, missionId: string, userId: string, plan: PricedPlan | null): Promise<string | null> {
+  if (!plan?.stages?.some(isFundedStage)) return null;
+  const proof = await readFundedProof(client, missionId, userId, plan);
+  return proof === "absent" ? FUNDED_CARD_STALE_AR : proof === "unread" ? FUNDED_CARD_UNREAD_AR : null;
+}
+
+async function saveReadyPlan(client: any, mission: ApprovalSnapshot, plan: PricedPlan) {
   // DT-20261206-split-two-stage-baskets (D-0484): the last line under every web save of a ready card (its callers refuse first)
   if (isSplitBasket(plan.stages)) throw new Error("split_shape");
+  // the schedule of a paid company card follows the card to its new digest BEFORE the card is saved; a card that cannot carry it is not saved
+  if (!(await carryFundedProof(client, mission.id, mission.user_id, mission.plan as PricedPlan, plan, loadTregCatalog()))) return { data: null, error: new Error("funded_proof") };
   const previous = Date.parse(mission.updated_at);
   const next = new Date(Number.isFinite(previous) ? Math.max(Date.now(), previous + 1) : Date.now()).toISOString();
   const update = client.from(MISSION_TABLE).update({
@@ -670,6 +691,8 @@ export async function smallerVersionForCustomer(client: any, input: { id: string
   if (mission.status !== "plan_ready" || !mission.plan) return bad(409, "لا يمكن تعديل الخطة الآن.");
   // C2 gap 4: refused before any read of the wallet and any write
   if ((mission.plan as PricedPlan).sampleContinuation !== undefined) return bad(409, CONTINUATION_FIXED_AR);
+  const stale = await fundedCardRefusal(client, mission.id, input.userId, mission.plan as PricedPlan);
+  if (stale) return bad(409, stale);
   const version = approvalVersionOf(mission);
   if (!matchesApprovalVersion(input.approvalVersion, version)) return staleApproval();
   const { view, candidate, limit } = await affordabilityOf(client, input.userId, mission.plan, `${mission.id}:${version!.planHash}`);

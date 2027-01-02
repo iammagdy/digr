@@ -2784,3 +2784,243 @@ describe("a paid company card edited before approval: the worker", () => {
       ({ key, endpoint_id, planned_rows, parent_key, deliver, columns, filters, engine, max_pages })), unit: p.price.unitPricePoints, reserve: p.price.reservePoints }));
   });
 });
+
+// ---- a paid company card the customer changes before approval (DT-20270102-paid-card-edit) ----
+import { approveForCustomer, editPlanForCustomer, smallerVersionForCustomer, FUNDED_CARD_STALE_AR, FUNDED_CARD_UNREAD_AR } from "../src/lib/agentMission/customerActions";
+import { affordableVersionOf, sampleVersionOf } from "../src/lib/agentMission/overLimit";
+import { FUNDED_COUNT_REFUSED_AR } from "../src/lib/agentMission/planEdit";
+import { carryFundedProof, fundedCallBoundMicros } from "../src/lib/agentMission/fundedScope";
+import { previewPlanEditForCustomer } from "../src/lib/agentMission/customerActions";
+import { fundedCallMicros } from "../agent/src/gateway";
+
+/** Each page holds the rows of its own offset, so a count over one page is delivered in full. */
+const offsetPager: Pager = (params) => page(Array.from({ length: Number(params.limit) }, (_, i) => company(Number(params.offset ?? 0) + i)), true, Number(params.offset ?? 0) + Number(params.limit));
+
+const STORED_AT = "2027-01-01T00:00:00.000Z";
+/** The stored card's own time, as the site reads it (the memory record has none until a write sets it). */
+const updatedAtOf = (world: World) => (world.mission() as { updated_at?: string }).updated_at ?? STORED_AT;
+/** The site's database client over the same memory store the worker reads. */
+function siteClient(world: World, storage: { failUpload?: boolean; failDownload?: boolean } = {}) {
+  return { ...world.money.client, from(table: string) {
+    let patch: Record<string, unknown> | null = null;
+    const q: any = {
+      select: () => { if (!patch) return q; world.store.missions.set(world.id, { ...world.mission(), ...patch }); return Promise.resolve({ data: [{ id: world.id }] }); },
+      eq: () => q, is: () => q, update: (p: Record<string, unknown>) => { patch = p; return q; }, insert: () => Promise.resolve({}),
+      maybeSingle: async () => ({ data: { ...world.mission(), updated_at: updatedAtOf(world) } }),
+    };
+    return q;
+  }, storage: { from: () => ({
+    download: async (path: string) => {
+      if (storage.failDownload) return { data: null, error: { status: 500, message: "unavailable" } };
+      const raw = await world.store.getFile(world.id, path.slice(world.id.length + 1));
+      return raw === null ? { data: null, error: { status: 404, message: "not found" } } : { data: { text: async () => raw }, error: null };
+    },
+    upload: async (path: string, body: string) => {
+      if (storage.failUpload) return { error: { message: "unavailable" } };
+      await world.store.putFile(world.id, path.slice(world.id.length + 1), body, "application/json");
+      return { error: null };
+    },
+  }) } };
+}
+
+const edit = (world: World, edits: unknown, client: unknown = siteClient(world)) => editPlanForCustomer(client, { id: world.id, userId: USER_ID, edits });
+/** The version of the card the customer's screen holds (the server's own hash of the stored card). */
+const shownVersion = (world: World) => ({ updatedAt: updatedAtOf(world), planHash: createHash("sha256").update(JSON.stringify([world.mission().user_id, world.id, world.mission().plan], (_k, v: unknown) =>
+  (v === null || typeof v !== "object" || Array.isArray(v) ? v : Object.fromEntries(Object.keys(v as Row).sort().map((k) => [k, (v as Row)[k]]))))).digest("hex") });
+const approveAsCustomer = (world: World, client: unknown = siteClient(world)) => approveForCustomer(client, { id: world.id, userId: USER_ID, isGuest: false, emailVerified: true,
+  approvalVersion: shownVersion(world) });
+const cardColumns = (world: World) => world.mission().plan!.stages[0].columns.map((c) => c.key);
+
+/** The site client of a customer whose wallet holds `balance` points. */
+function walletClient(world: World, balance: number) {
+  const base = siteClient(world);
+  const ledgerRows = [{ id: "topup", delta: String(balance) }];
+  return { ...base, from: (table: string) => (table !== "credit_ledger" ? base.from(table) : { select: (_c: string, o?: { head?: boolean }) => ({
+    eq: () => (o?.head ? Promise.resolve({ count: ledgerRows.length }) : { order: () => ({ range: async () => ({ data: ledgerRows }) }) }) }) }) };
+}
+/** A card whose count was changed by something other than the server's own edit. */
+async function staleCard() {
+  const world = await plan({ rows: 25 });
+  const changed = structuredClone(world.mission().plan!);
+  changed.stages[0].planned_rows = 20;
+  await world.store.updateMission(world.id, { plan: changed });
+  return { world, changed };
+}
+
+describe("a paid company card edited before approval", () => {
+  it.each([[5, 1, 5], [11, 2, 10], [20, 2, 10], [30, 3, 10], [31, 4, 10], [50, 5, 10]] as const)("edited to %i rows: delivered, and charged only for them at the card's price", async (rows, calls, pageSize) => {
+    const world = await plan({ rows: 25 });
+    expect((await edit(world, { count: rows })).ok).toBe(true);
+    const card = world.mission().plan!;
+    const { approval, claimed } = await approve(world);
+    world.setPager(offsetPager);
+    await runExecution(world.deps, claimed);
+    const charge = settlementCharge({ deliveredUnits: rows, unitPricePoints: card.price.unitPricePoints, reservedPoints: approval.reservePoints });
+    expect(world.mission()).toMatchObject({ status: "completed", delivered_units: rows, charged_points: charge.chargedPoints });
+    expect(world.paid().filter((s) => Number(s.params.limit) === pageSize).length).toBeGreaterThanOrEqual(calls);
+    expect(world.paid().at(-1)!.params.limit).toBe(pageSize);
+    expect(charges(world)).toHaveLength(1);
+    expect(releases(world).reduce((n, r) => n + r.delta, 0)).toBe(approval.reservePoints);
+  });
+
+  it("an unedited card keeps its price, sends, rows and hold", async () => {
+    const world = await plan({ rows: 25 });
+    const card = structuredClone(world.mission().plan!);
+    const { approval, claimed } = await approve(world);
+    world.setPager(offsetPager);
+    await runExecution(world.deps, claimed);
+    expect(approval.unitPricePoints).toBe(card.price.unitPricePoints);
+    expect(approval.reservePoints).toBe(card.price.reservePoints);
+    expect(world.mission()).toMatchObject({ status: "completed", delivered_units: 25 });
+    expect(world.paid().map((s) => [Number(s.params.offset ?? 0), s.params.limit])).toEqual([[0, 10], [0, 10], [10, 10], [20, 10]]);
+    expect(charges(world)).toHaveLength(1);
+  });
+
+  it("a column removed is still searched and delivered", async () => {
+    const world = await plan({ rows: 25 });
+    const keep = cardColumns(world)[0];
+    expect((await edit(world, { stages: [{ key: "companies", columns: [keep] }] })).ok).toBe(true);
+    const { claimed } = await approve(world);
+    world.setPager(offsetPager);
+    await runExecution(world.deps, claimed);
+    expect(world.mission()).toMatchObject({ status: "completed", delivered_units: 25 });
+  });
+
+  it("a smaller version is still offered, and a paid card has no trial sample", async () => {
+    const world = await plan({ rows: 25 });
+    const card = world.mission().plan!;
+    expect(affordableVersionOf(card, card.price.reservePoints - 1)?.count).toBeGreaterThan(10);
+    expect(sampleVersionOf(card, card.price.reservePoints - 1)).toEqual({ ok: false, reason: "sample_shape_unsupported" });
+  });
+
+  it("the smaller version the wallet can hold is saved, approved, delivered and charged at its price", async () => {
+    const world = await plan({ rows: 25 });
+    const full = structuredClone(world.mission().plan!);
+    const balance = full.price.reservePoints - 1;
+    const offered = affordableVersionOf(full, balance)!;
+    const client = walletClient(world, balance);
+    expect(await smallerVersionForCustomer(client, { id: world.id, userId: USER_ID, approvalVersion: shownVersion(world),
+      offer: { kind: "count", count: offered.count, reservePoints: offered.plan.price.reservePoints } })).toMatchObject({ ok: true });
+    const { claimed } = await approve(world);
+    world.setPager(offsetPager);
+    await runExecution(world.deps, claimed);
+    expect(world.mission()).toMatchObject({ status: "completed", delivered_units: offered.count, unit_price_points: offered.plan.price.unitPricePoints });
+    expect(charges(world)).toHaveLength(1);
+  });
+
+  it("edited twice and back, then run twice: one hold, one charge, no repeated send", async () => {
+    const world = await plan({ rows: 25 });
+    const first = fundedPlanScope(world.mission().plan!, USER_ID);
+    for (const count of [20, 30, 25]) expect((await edit(world, { count })).ok).toBe(true);
+    expect(fundedPlanScope(world.mission().plan!, USER_ID)).toBe(first);
+    expect((await edit(world, { count: 30 })).ok).toBe(true);
+    const { claimed } = await approve(world);
+    expect((await approveAsCustomer(world)).ok).toBe(false);
+    world.setPager(offsetPager);
+    await runExecution(world.deps, claimed);
+    const sent = world.paid().length;
+    await runExecution(world.deps, claimed);
+    expect(world.paid()).toHaveLength(sent);
+    expect(charges(world)).toHaveLength(1);
+    expect(world.mission()).toMatchObject({ status: "completed", delivered_units: 30 });
+  });
+
+  it("edited, and the worker stops mid run: the takeover delivers and charges once", async () => {
+    const world = await plan({ rows: 25 });
+    expect((await edit(world, { count: 30 })).ok).toBe(true);
+    const { claimed } = await approve(world);
+    world.setPager(offsetPager);
+    const append = world.store.addCall;
+    world.store.addCall = async (row) => { if (row.phase === "execution") throw new Error("worker stopped before call row"); await append(row); };
+    await expect(runExecution(world.deps, claimed)).rejects.toThrow("worker stopped");
+    world.store.addCall = append;
+    await runExecution(world.deps, claimed);
+    expect(charges(world)).toHaveLength(1);
+    expect(world.mission()).toMatchObject({ status: "completed" });
+  });
+
+  it("a card changed by anything else is refused at the edit and at approval, with nothing held", async () => {
+    const world = await plan({ rows: 25 });
+    const changed = structuredClone(world.mission().plan!);
+    changed.stages[0].planned_rows = 20;
+    await world.store.updateMission(world.id, { plan: changed });
+    const ledger = world.money.ledger.length;
+    expect(await edit(world, { count: 30 })).toMatchObject({ ok: false, error: FUNDED_CARD_STALE_AR });
+    expect(await approveAsCustomer(world)).toMatchObject({ ok: false, error: FUNDED_CARD_STALE_AR });
+    expect(world.money.ledger).toHaveLength(ledger);
+    expect(world.mission().plan).toEqual(changed);
+  });
+
+  it("a count the paid schedule cannot carry is refused at the edit and the card stays as it was", async () => {
+    const world = await plan({ rows: 25 });
+    const card = structuredClone(world.mission().plan!);
+    const narrow = structuredClone(MANIFEST);
+    narrow.entries.find((r: { endpoint: { id: string } }) => r.endpoint.id === SEARCH)!.contract.request.minPageSize = 0;
+    activate(narrow);
+    expect(applyPlanEdits(card, { count: 20 })).toMatchObject({ ok: false, errorAr: FUNDED_COUNT_REFUSED_AR });
+  });
+
+  it("a schedule that cannot be stored or read saves nothing and holds nothing", async () => {
+    const world = await plan({ rows: 25 });
+    const card = structuredClone(world.mission().plan!);
+    expect((await edit(world, { count: 20 }, siteClient(world, { failUpload: true }))).ok).toBe(false);
+    expect(world.mission().plan).toEqual(card);
+    expect(await approveAsCustomer(world, siteClient(world, { failDownload: true }))).toMatchObject({ ok: false, error: FUNDED_CARD_UNREAD_AR });
+  });
+
+  it("the price preview of a card changed by anything else gives the edit's refusal", async () => {
+    const { world } = await staleCard();
+    expect(await previewPlanEditForCustomer(siteClient(world), { id: world.id, userId: USER_ID, edits: { count: 30 } })).toMatchObject({ ok: false, error: FUNDED_CARD_STALE_AR });
+  });
+
+  it("the smaller version of a card changed by anything else gives the same refusal and saves nothing", async () => {
+    const { world, changed } = await staleCard();
+    const balance = changed.price.reservePoints - 1;
+    const offered = affordableVersionOf(changed, balance)!;
+    expect(await smallerVersionForCustomer(walletClient(world, balance), { id: world.id, userId: USER_ID, approvalVersion: shownVersion(world),
+      offer: { kind: "count", count: offered.count, reservePoints: offered.plan.price.reservePoints } })).toMatchObject({ ok: false, error: FUNDED_CARD_STALE_AR });
+    expect(world.mission().plan).toEqual(changed);
+  });
+
+  it("a server error from storage asks to try again, even when its message says not found", async () => {
+    const world = await plan({ rows: 25 });
+    const client = { ...siteClient(world), storage: { from: () => ({ download: async () => ({ data: null, error: { status: 503, message: "bucket does not exist" } }) }) } };
+    expect(await approveAsCustomer(world, client)).toMatchObject({ ok: false, error: FUNDED_CARD_UNREAD_AR });
+  });
+
+  it("a stored schedule that is not valid JSON counts as no schedule, not as a passing fault", async () => {
+    const world = await plan({ rows: 25 });
+    await world.store.putFile(world.id, `state/funded-plan/${fundedPlanScope(world.mission().plan!, USER_ID)}.json`, "{cut", "application/json");
+    expect(await approveAsCustomer(world)).toMatchObject({ ok: false, error: FUNDED_CARD_STALE_AR });
+  });
+
+  it("the schedule does not follow a card whose filters differ from the planned ones", async () => {
+    const world = await plan({ rows: 25 });
+    const card = world.mission().plan!;
+    const next = structuredClone(card);
+    (next.stages[0].engine!.params as { filters: Record<string, unknown> }).filters = { headquarters_countries: ["Jordan"] };
+    expect(await carryFundedProof(siteClient(world), world.id, USER_ID, card, next, loadTregCatalog())).toBe(false);
+    expect(await world.store.getFile(world.id, `state/funded-plan/${fundedPlanScope(next, USER_ID)}.json`)).toBeNull();
+  });
+
+  it("the site computes the worker's own per-call bound", () => {
+    const catalog = loadTregCatalog();
+    for (const size of [1, 7, 10, 25, null]) expect(fundedCallBoundMicros(SEARCH, catalog, size)).toBe(fundedCallMicros(catalog.byId.get(SEARCH)!, catalog, size));
+  });
+
+  it("the card's digest follows every value inside a stage's filters, and not the order of their keys", async () => {
+    const world = await plan({ rows: 25 });
+    const card = world.mission().plan!;
+    expect(card.stages[0].engine?.funded_recipe_version).toBe(1);
+    const digest = (filters: object) => {
+      const next = structuredClone(card);
+      Object.assign(next.stages[0], { filters });
+      return fundedPlanScope(next, USER_ID);
+    };
+    // a stage's filters are a list; one entry carries a value, a null and a nested value
+    const entry = { kind: "language", value: "ar", days: null, range: { min: 10, max: 50 } };
+    const filters = [entry];
+    expect(digest([{ range: { max: 50, min: 10 }, days: null, value: "ar", kind: "language" }])).toBe(digest(filters));
+    for (const changed of [{ ...entry, value: "en" }, { ...entry, days: 30 }, { ...entry, range: { min: 10, max: 60 } }]) expect(digest([changed])).not.toBe(digest(filters));
+  });
+});
