@@ -125,9 +125,22 @@ describe("the position the engine counts", () => {
     for (const id of ["ad_history", "competitors", "ppc_competitors", "paid_keywords", "ranked_keywords"]) expect(next(`spyfu.google.domain.${id}`, "startingRow", { params: { startingRow: 1 } }).next).toBe(31);
     expect(next("harvestapi.linkedin.profile.search", "page")).toEqual({ next: "2", clear: true });
   });
-  it("counts nothing after a short page, a dropped size, has_more false, or a next the answer named", () => {
-    for (const over of [{ params: { limit: 30 }, rowsBeforeFilter: 29 }, { sizeDropped: true }, { hasMore: false }, { answerNext: "45" }]) expect(next(H, "offset", over).next).toBeNull();
+  it("counts nothing after an empty page, a dropped size, has_more false, or a next the answer named", () => {
+    for (const over of [{ rowsBeforeFilter: 0 }, { sizeDropped: true }, { hasMore: false }, { answerNext: "45" }]) expect(next(H, "offset", over).next).toBeNull();
     expect(next("serper.google.serp.reviews", "nextPageToken").next).toBeNull();
+  });
+  it("a page shorter than the asked size is not the last one: the next position follows the rows read", () => {
+    expect(next(H, "offset", { params: { limit: 30 }, rowsBeforeFilter: 29 }).next).toBe(29);
+  });
+  it.each([
+    { source: "holds more", pages: 10, asked: [null, 2, 3, 4, 5], rows: 50 },
+    { source: "is finished on page 1", pages: 1, asked: [null, 2], rows: 10 },
+    { source: "repeats page 1", pages: 0, asked: [null, 2], rows: 10 },
+  ])("a tool asked for 100 rows that gives 10 a page, when it $source", async ({ pages, asked, rows }) => {
+    const id = "serper.google.serp.news";
+    const r = await sim(cardOf(id, 50, { q: "x", num: 100 }), { answer: (p) => { const page = pages === 0 ? 1 : p.page ?? 1; return { rows: pages !== 0 && page > pages ? 0 : 10, tag: `p${page}` }; } });
+    expect(positions(r.sent, id)).toEqual(asked);
+    expect(r.rows.items).toBe(rows);
   });
   it("a row count is never a position, and a page number filed under offsets goes up by one", () => {
     expect(isComputedPosition(ep("semrush.google.domain.competitors"), "display_limit")).toBe(false);

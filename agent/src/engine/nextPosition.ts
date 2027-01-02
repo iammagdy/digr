@@ -1,5 +1,4 @@
 import type { CatalogEndpoint } from "../../../src/lib/treg/catalog";
-import { billRowsOf, GATEWAY_DEFAULT_PAGE_ROWS } from "../../../src/lib/treg/billRows";
 import { LIMIT_PARAM_NAMES } from "../../../src/lib/treg/limitParamNames";
 import { firstPagingValue, mergedContractPaging, pagingKind } from "../../../src/lib/treg/pagingRole";
 import { AGENT_EXECUTION_BUDGET_SHARE } from "../../../src/lib/agentMission/constants";
@@ -14,19 +13,6 @@ function catalogShowsNumber(value: unknown): boolean {
   if (typeof value !== "string") return false;
   const text = value.trim();
   return text !== "" && Number.isFinite(Number(text));
-}
-
-/** Rows one call counts as a full page. Bill rows, else the asked limit, else the default, else 10, clamped to maximum. */
-export function askedPageRows(endpoint: CatalogEndpoint, params: Record<string, unknown>): number | null {
-  const billed = billRowsOf(endpoint, params);
-  if (billed !== null && billed >= 1) return Math.floor(billed);
-  const input = endpoint.inputs.find((i) => LIMIT_PARAM_NAMES.includes(i.name));
-  const asked = input ? Number(params[input.name]) : NaN;
-  const dflt = input ? Number(input.default) : NaN;
-  const n = Number.isFinite(asked) && asked > 0 ? asked : Number.isFinite(dflt) && dflt > 0 ? dflt : GATEWAY_DEFAULT_PAGE_ROWS;
-  const cap = input?.maximum;
-  const page = Math.floor(typeof cap === "number" && cap > 0 ? Math.min(n, cap) : n);
-  return page >= 1 ? page : null;
 }
 
 /**
@@ -84,8 +70,7 @@ export function computedNext(args: {
     return keep;
   }
   const clear = present;
-  const pageRows = askedPageRows(args.endpoint, args.params);
-  if (pageRows === null || args.rowsBeforeFilter < pageRows) return { next: null, clear };
+  if (args.rowsBeforeFilter < 1) return { next: null, clear };
   const next = kind === "offset" ? start + args.rowsBeforeFilter : start + 1;
   if (!Number.isFinite(next) || next === start) return { next: null, clear };
   if (max !== null && next > max) return { next: null, clear };
