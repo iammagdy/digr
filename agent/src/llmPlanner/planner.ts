@@ -14,6 +14,7 @@ import { declaredRowUsd, keepsQuoteBasis, unitCost, type StageQuoteFloor } from 
 import { endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { hintsOf, missionPageOf, pageInputValue, readShape } from "../../../src/lib/treg/shapeReader";
+import { countedInput, countedPage } from "./countedPage";
 import { isOrdinaryPagingInput, advanceKey, firstPagingValue, pagingAdvanceKey, pagingKind } from "../../../src/lib/treg/pagingRole";
 import { buildShapeDigest, digestValue } from "../../../src/lib/modelPlanner/digest";
 import { enginePageCapFor, executionBudgetUsd, fundingCallUsdMicro, priceMissionByCode, type ExecutionFundingRoute, type ListedMissionRate } from "../../../src/lib/agentMission/price";
@@ -90,6 +91,8 @@ export interface LlmPlannerDeps {
   probe: (endpointId: string, params: Record<string, unknown>) => Promise<GatewayCallResult>;
   /** The full raw page a successful probe saved. */
   readPage: (callId: string) => Promise<unknown | null>;
+  /** Set by planWithLlm: false when one more page reached by count would take a sample of this tool that a later step, or the plan after an answer, needs. */
+  countedRoom?: (endpointId: string) => boolean;
   pricingSettings?: unknown;
   /** Read immediately before offering a funded quote. Null means the wallet could not be checked. */
   availablePoints?: () => Promise<number | null>;
@@ -245,6 +248,8 @@ export const MAX_PROBES_PER_STEP = 6;
 /** What one page is assumed to give beyond what the probe showed, for the price: further input sets repeat some items (removed as duplicates). Defined once in src/lib/agentMission/variantOverlap.ts (the /services page price reads the same number). */
 import { VARIANT_OVERLAP_FACTOR } from "../../../src/lib/agentMission/variantOverlap";
 export { VARIANT_OVERLAP_FACTOR };
+/** Samples of one source the planner's gateway allows (the default is 2): measuring what a source holds reads a few pages, and the planning runs again after the customer answers. The planning budget cap still bounds the spend. */
+export const LLM_PLANNER_MAX_SAMPLES_PER_SOURCE = 12;
 /** Further input sets read once, while planning, to measure how much a source really holds for a request (the scouting). */
 export const MAX_SCOUT_SETS = 4;
 /** A page with fewer rows than this is THIN: a next page after it does not show that the source holds more (live 16 Nov: a source offered a next page after 1 tweet). Thin searches are followed and counted. */
@@ -1080,12 +1085,14 @@ interface BuiltStep {
   placeKeys?: string[];
   ownDateKeys?: string[];
   sampleRows: Array<Record<string, unknown>>; rowsPerPage: number; callIds: string[]; hasMore: boolean; nextCursor?: string | null;
+  /** The source names no next page: its positions are counted (countedPage). `unread`: a further page exists by count and was not asked, so nothing says the source ended. */
+  counted?: boolean; unread?: boolean;
   /** Actual number of pages read on the active option during planning (excluding failed/empty probes of other options). */
   pagesRead?: number;
   /** A SECOND tool that also answered on a real page, with its own proven mapping: execution continues with it when the first tool's input sets run out (another index gives other items). */
-  second?: { option: ToolOption; mapCode: string; mappedKeys?: string[]; ownDateKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number };
+  second?: { option: ToolOption; mapCode: string; mappedKeys?: string[]; ownDateKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; counted?: boolean; unread?: boolean; callIds?: string[]; rowsPerPage?: number };
   /** Additional alternate tools across sub-providers that also answered on a real page. */
-  alternates?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number }>;
+  alternates?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; counted?: boolean; unread?: boolean; callIds?: string[]; rowsPerPage?: number }>;
   sample?: PageSample;
   variantSamples?: Map<Record<string, unknown>, PageSample>;
   /** OUR OWN WEB SEARCH (Firecrawl / Context.dev) as the last fallback of a web or news search, proven on a real page: execution reads it after the catalog's tools run out. */
@@ -2222,6 +2229,19 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   await say(customerSafe(`فهمنا طلبك: ${trimEdges(u.understanding_ar, isSentenceTail, "end")}.`, 400, said) ?? "فهمنا طلبك، ونختار الآن المصادر المناسبة له.");
 
   // 2-4. EVERY STEP, parents first (the model's order already is: a parent must be an earlier step)
+  // the gateway samples one tool LLM_PLANNER_MAX_SAMPLES_PER_SOURCE times for ALL steps of the plan and for the plan after an answer: a page reached by count never takes what those need (one page and MAX_SCOUT_SETS wordings each)
+  const samplesOf = new Map<string, number>();
+  let laterSteps = 0;
+  const gatewayProbe = deps.probe;
+  deps = {
+    ...deps,
+    probe: async (endpointId, params) => {
+      const r = await gatewayProbe(endpointId, params);
+      if (r.ok && r.rows_in_page > 0) samplesOf.set(endpointId, (samplesOf.get(endpointId) ?? 0) + 1);
+      return r;
+    },
+    countedRoom: (endpointId) => (samplesOf.get(endpointId) ?? 0) + 1 + (1 + MAX_SCOUT_SETS) * (1 + laterSteps) <= LLM_PLANNER_MAX_SAMPLES_PER_SOURCE,
+  };
   const outerDeps = deps;
   const outerProbe = deps.probe;
   const searchedByStep = new Map<string, Map<string, ReadScope>>();
@@ -2251,6 +2271,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   };
   const loopSteps = u.steps;
   for (const step of loopSteps) {
+    laterSteps = loopSteps.slice(loopSteps.indexOf(step) + 1).filter((x) => x.platform === step.platform).length;
     let stepScopes = searchedByStep.get(step.key);
     if (!stepScopes) {
       stepScopes = new Map<string, ReadScope>();
@@ -2509,6 +2530,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
                 sample: pageSample(rows2, got2.checkedParams, got2.chargedUsd),
                 hasMore: got2.hasMore,
                 nextCursor: got2.nextCursor,
+                counted: got2.counted,
+                unread: got2.unread,
                 callIds: [...got2.callIds],
                 rowsPerPage: rows2.length,
               };
@@ -2530,7 +2553,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const webRows: Array<Record<string, unknown>> = [];
     const phrases = [...new Set([step.topic, ...(Array.isArray(step.search_terms) ? step.search_terms : [])].map((t) => String(t ?? "").trim()).filter((t) => t.length >= 2))].slice(0, 5);
     let triedFirstWeb = false;
-    const webEligible = !step.parent && Boolean(step.topic) && /(^|\.)(search|serp|news|articles?)(\.|$)/.test(String(step.capability ?? "")) && !got.hasMore && sampleRows.length + secondRows.length < (step.count.total ?? DEFAULT_COUNT) && phrases.length > 0;
+    const webEligible = !step.parent && Boolean(step.topic) && /(^|\.)(search|serp|news|articles?)(\.|$)/.test(String(step.capability ?? "")) && (!got.hasMore || got.counted) && sampleRows.length + secondRows.length < (step.count.total ?? DEFAULT_COUNT) && phrases.length > 0;
     const searchOrNews = /(^|\.)(search|news)(\.|$)/.test(String(step.capability ?? ""));
     const webTool = deps.webTools?.[0];
     const usedWeb = [got.option.endpoint.id, second?.option.endpoint.id].some((id) => (deps.webTools ?? []).some((w) => w.id === id));
@@ -2591,7 +2614,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
-    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(contact.unmet ? { unmetContactAr: customerSafe(contactNoteForCard(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar, contactEvidence), 240) ?? contactKindUnmetAr(contact.given_ar), unmetContactLabelAr: contact.given_ar } : {}), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), ...(step.period && !step.parent && !isLookupStep(step, u.steps) ? { ownDateKeys: ownDateKeysOf(sampleRows, columns, periodNowMs) } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
+    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(contact.unmet ? { unmetContactAr: customerSafe(contactNoteForCard(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar, contactEvidence), 240) ?? contactKindUnmetAr(contact.given_ar), unmetContactLabelAr: contact.given_ar } : {}), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), ...(step.period && !step.parent && !isLookupStep(step, u.steps) ? { ownDateKeys: ownDateKeysOf(sampleRows, columns, periodNowMs) } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, counted: got.counted, unread: got.unread, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
     // SCOUTING: how much does the source really hold for this request? (a source that shows one page for a query and no next page is read once for each of the model's other input sets, and the sets' items are counted once)
     // THE ITEMS OF ONE FOUND THING (the reviews of the one product the lookup found) are a top-level request in all but name: a source that answered them all on one page, with no next page, is what exists
     // (live, 16 Nov 2026: 10 Amazon reviews with no next page were planned silently as 20, and 10 were delivered)
@@ -2706,7 +2729,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             break;
           }
 
-          const nextParams = { ...got.option.params, [cursorKey]: currentCursor };
+          const nextParams = { ...got.option.params, [cursorKey]: got.counted ? countedInput(got.option.endpoint, cursorKey, currentCursor) : currentCursor };
           const rNext = await callProbeWithTimeout(stepDeps.probe, got.option.endpoint.id, nextParams, probeTimeoutMsOf(got.option.endpoint, stepDeps.probeTimeoutMs));
           if (!rNext.ok) break;
           cursorPagesProbed += 1;
@@ -2714,6 +2737,13 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           const nextPage = await deps.readPage(rNext.call_id);
           if (!nextPage) break;
           const nextRows = runMap(mapCode, nextPage);
+          // a counted position that brings nothing new (empty, or page 1 again) is the end of the source
+          if (got.counted && nextRows.every((r) => examinedKeys.has(rowKeyOf(r)))) {
+            got.hasMore = false;
+            got.nextCursor = null;
+            stopReason = "terminal_cursor";
+            break;
+          }
           if (nextRows.length === 0) {
             stopReason = "terminal_cursor";
             break;
@@ -2756,6 +2786,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             if (!topicMatchedInSample && !isTimelineScan) {
               topicMatchedInSample = true;
               sampleRows.splice(0, sampleRows.length, ...nextOnTopic);
+              const builtForPeriod = built.get(step.key);
+              if (builtForPeriod?.ownDateKeys !== undefined) builtForPeriod.ownDateKeys = ownDateKeysOf(nextOnTopic, columns, periodNowMs);
             } else {
               topicMatchedInSample = true;
               sampleRows.push(...nextOnTopic);
@@ -2773,7 +2805,9 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             break;
           }
 
-          const nextCursorVal = typeof rNext.next_cursor === "string" && rNext.next_cursor !== "" ? rNext.next_cursor : null;
+          const counted = got.counted ? countedPage(got.option.endpoint, cursorKey, nextParams, rNext, deps.catalog, deps.countedRoom?.(got.option.endpoint.id)) : null;
+          if (counted?.unread) { got.unread = true; got.nextCursor = null; break; }
+          const nextCursorVal = counted ? counted.next : typeof rNext.next_cursor === "string" && rNext.next_cursor !== "" ? rNext.next_cursor : null;
           if (!nextCursorVal) {
             got.hasMore = false;
             got.nextCursor = null;
@@ -2803,6 +2837,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         if (builtStep) {
           builtStep.hasMore = got.hasMore;
           builtStep.nextCursor = got.nextCursor;
+          builtStep.unread = got.unread;
           builtStep.pagesRead = 1 + cursorPagesProbed;
         }
       }
@@ -2865,7 +2900,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               secStopReason = "budget_reached";
               break;
             }
-            const nextParams = { ...second.option.params, [secondCursorKey]: secCursor };
+            const nextParams: Record<string, unknown> = { ...second.option.params, [secondCursorKey]: second.counted ? countedInput(second.option.endpoint, secondCursorKey, secCursor) : secCursor };
             const rNext = await callProbeWithTimeout(stepDeps.probe, second.option.endpoint.id, nextParams, probeTimeoutMsOf(second.option.endpoint, stepDeps.probeTimeoutMs));
             if (!rNext.ok) break;
             secondPagesProbed += 1;
@@ -2876,7 +2911,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             const nextPage = await deps.readPage(rNext.call_id);
             if (!nextPage) break;
             const nextRows = runMap(second.mapCode, nextPage);
-            if (nextRows.length === 0) {
+            if (nextRows.length === 0 || (second.counted && nextRows.every((r) => examinedKeys.has(rowKeyOf(r))))) {
               second.hasMore = false;
               second.nextCursor = null;
               secStopReason = "terminal_cursor";
@@ -2925,7 +2960,9 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               secStopReason = "window_crossed";
               break;
             }
-            const nextCursorVal = typeof rNext.next_cursor === "string" && rNext.next_cursor !== "" ? rNext.next_cursor : null;
+            const counted = second.counted ? countedPage(second.option.endpoint, secondCursorKey, nextParams, rNext, deps.catalog, deps.countedRoom?.(second.option.endpoint.id)) : null;
+            if (counted?.unread) { second.unread = true; second.nextCursor = null; break; }
+            const nextCursorVal = counted ? counted.next : typeof rNext.next_cursor === "string" && rNext.next_cursor !== "" ? rNext.next_cursor : null;
             if (!nextCursorVal) {
               second.hasMore = false;
               second.nextCursor = null;
@@ -2966,6 +3003,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           builtStep.rowsPerPage = Math.max(1, second.rowsPerPage ?? second.sample?.rowsPerPage ?? secondRows.length);
           builtStep.hasMore = Boolean(second.hasMore);
           builtStep.nextCursor = second.nextCursor ?? null;
+          builtStep.counted = second.counted;
+          builtStep.unread = second.unread;
           builtStep.pagesRead = 1 + secondPagesProbed;
           builtStep.second = undefined;
         }
@@ -2986,7 +3025,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       const builtStep = built.get(step.key);
       if (builtStep) {
         builtStep.timelineAcceptedCount = Math.min(step.count.total ?? sampleRows.length, sampleRows.length);
-        if (!builtStep.hasMore || (stopReason && stopReason !== "target_reached" && (stopReason === "terminal_cursor" || stopReason === "budget_reached" || stopReason === "window_crossed"))) {
+        if ((!builtStep.hasMore && !builtStep.unread) || (stopReason && stopReason !== "target_reached" && (stopReason === "terminal_cursor" || (stopReason === "budget_reached" && !builtStep.counted) || stopReason === "window_crossed"))) {
           builtStep.timelineExhausted = true;
           if (!stopReason && !builtStep.hasMore) stopReason = "terminal_cursor";
         }
@@ -3025,7 +3064,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         probedWebRows: probedWebCount,
       });
     } else {
-      if (step.parent && built.get(step.parent)?.lookup && step.count.total !== null && input.scoutAllowed !== false && !got.hasMore && webFallbacks.length === 0) {
+      if (step.parent && built.get(step.parent)?.lookup && step.count.total !== null && input.scoutAllowed !== false && !got.hasMore && !got.unread && webFallbacks.length === 0) {
         const found = new Set(sampleRows.map(rowKeyOf)).size;
         deps.log?.(`llm_planner_scout ${step.key} found=${found} requested=${step.count.total} exhausted=${found < step.count.total} sets=1 (one found item)`);
         findings.push({
@@ -3080,7 +3119,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           });
         }
       } else if (!step.parent && step.count.total !== null && input.scoutAllowed !== false && !sampleCutBelowAsk) {
-        const y = await scoutYield({ option: got.option, mapCode, firstRows: sampleRows, hasMore: isTimelineScan && stopReason ? false : got.hasMore, nextCursor: got.nextCursor, otherHasMore: secondMore, extraRows: [...secondRows, ...webRows], requested: step.count.total, initialMeasured: cursorPagesProbed,
+        const y = await scoutYield({ option: got.option, mapCode, firstRows: sampleRows, hasMore: isTimelineScan && stopReason ? false : got.hasMore, nextCursor: got.nextCursor, counted: got.counted, unread: got.unread || Boolean(second?.unread || (second?.counted && second.hasMore)), otherHasMore: secondMore, extraRows: [...secondRows, ...webRows], requested: step.count.total, initialMeasured: cursorPagesProbed,
           onSample: (params, rows, chargedUsd) => {
             const observed = pageSample(rows, params, chargedUsd);
             if (!observed.rowsPerPage) return;
@@ -3123,7 +3162,10 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (n === null) continue;
     if (!((f.probedWebRows ?? 0) > 0)) f.found = n;   // AMEND2: web-proof rows (unjudged extraRows) keep main's count (R6); the judged count fixes scoutYield's own unjudged reads only
     const ev = judgedEvidenceOf(b)!;
-    if (ev.matching >= 1 && ev.matching / ev.examined < SCARCE_YIELD_SHARE) f.exhausted = true;   // scarcity trigger only (CTO 0.1)
+    if (ev.matching >= 1 && ev.matching / ev.examined < SCARCE_YIELD_SHARE) {
+      f.readInPart = !f.exhausted && Boolean(b?.counted || b?.unread);
+      f.exhausted = true;   // scarcity trigger only (CTO 0.1)
+    }
   }
   // THE CONVERSATION: the real search found far less than the customer asked for → the customer is told what was found and chooses (take it, or widen); the model re-plans from the answer. Asked at most twice per mission,
   // and never after the customer accepted what exists. Nothing is dropped and nothing is hidden: the customer decides with the facts in front of them.
@@ -3290,7 +3332,7 @@ export function fallbackMap(items: ReadonlyArray<Record<string, unknown>>): Fiel
   return fields.id ? { fields, linkTemplate: null, extra: [] } : null;
 }
 
-interface Probed { option: ToolOption; page: unknown; items: Array<Record<string, unknown>>; listPath: string | null; callIds: string[]; hasMore: boolean; nextCursor: string | null; checkedParams: Record<string, unknown>; chargedUsd: number }
+interface Probed { option: ToolOption; page: unknown; items: Array<Record<string, unknown>>; listPath: string | null; callIds: string[]; hasMore: boolean; nextCursor: string | null; counted?: boolean; unread?: boolean; checkedParams: Record<string, unknown>; chargedUsd: number }
 
 /** ONE real first page per option, in the model's order; an option whose first input set is empty tries its further sets (a precise query may be empty where a broader one is not). At most MAX_PROBES_PER_STEP calls. */
 export async function probeStep(step: UnderstoodStep, options: ToolOption[], parent: BuiltStep | null, deps: LlmPlannerDeps, budget: { left: number }, trace?: { empties: number; failures: number; uncertain: boolean; emptyFreeIds?: Set<string> }, refusedEndpoints: Set<string> = new Set()): Promise<Probed | null> {
@@ -3358,6 +3400,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
                   : buildShapeDigest(pageRewritten, option.endpoint).reading;
                 if (readingRewritten.rows.length > 0) {
                   deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} rewrite_ok rows=${readingRewritten.rows.length}`);
+                  const countedR = countedPage(option.endpoint, option.cursor ?? pagingAdvanceKey(option.endpoint), rewrittenParams, rRewritten, deps.catalog, deps.countedRoom?.(option.endpoint.id));
                   return {
                     option: { ...option, params: rewrittenParams, more: [] },
                     page: pageRewritten,
@@ -3366,6 +3409,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
                     callIds,
                     hasMore: reviewed ? Boolean(readingRewritten.nextCursor) && readingRewritten.hasMore !== false : Boolean(rRewritten.next_cursor) || rRewritten.has_more === true,
                     nextCursor: reviewed ? readingRewritten.nextCursor : typeof rRewritten.next_cursor === "string" && rRewritten.next_cursor !== "" ? rRewritten.next_cursor : null,
+                    ...(countedR.next !== null ? { hasMore: true, nextCursor: countedR.next, counted: true } : {}), ...(countedR.unread ? { unread: true } : {}),
                     checkedParams: rewrittenParams,
                     chargedUsd: effectiveChargeUsd(rRewritten as { charge_usd?: number | null; reserved_usd?: number | null }),
                   };
@@ -3403,10 +3447,12 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
     const reorderedRaw: ToolOption = setIndex === 0 ? option : { ...option, params: allSets[setIndex], more: allSets.filter((_, j) => j !== setIndex) };
     // Gate 2 P0-2: a job-only source keeps the VALIDATED sample params (sealed above), never the model's raw input set: the recipe the card carries is the one that was sampled
     const reordered: ToolOption = jobConfigOf(option.endpoint) ? { ...reorderedRaw, params } : reorderedRaw;
+    const counted = countedPage(option.endpoint, option.cursor ?? pagingAdvanceKey(option.endpoint), params, r, deps.catalog, deps.countedRoom?.(option.endpoint.id));
     return {
       option: reordered, page, items: reading.rows, listPath: reading.listPath, callIds,
       hasMore: reviewed ? Boolean(reading.nextCursor) && reading.hasMore !== false : Boolean(r.next_cursor) || r.has_more === true,
       nextCursor: reviewed ? reading.nextCursor : typeof r.next_cursor === "string" && r.next_cursor !== "" ? r.next_cursor : null,
+      ...(counted.next !== null ? { hasMore: true, nextCursor: counted.next, counted: true } : {}), ...(counted.unread ? { unread: true } : {}),
       checkedParams: params, chargedUsd: effectiveChargeUsd(r as { charge_usd?: number | null; reserved_usd?: number | null }),
     };
   };
@@ -3502,6 +3548,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
               : buildShapeDigest(page2, option.endpoint).reading;
             if (reading2.rows.length > 0) {
               deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} broader_ok rows=${reading2.rows.length}`);
+              const countedB = countedPage(option.endpoint, option.cursor ?? pagingAdvanceKey(option.endpoint), broaderParams, r2, deps.catalog, deps.countedRoom?.(option.endpoint.id));
               return {
                 option: { ...option, params: broaderParams, more: [] },
                 page: page2,
@@ -3510,6 +3557,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
                 callIds,
                 hasMore: reviewed ? Boolean(reading2.nextCursor) && reading2.hasMore !== false : Boolean(r2.next_cursor) || r2.has_more === true,
                 nextCursor: reviewed ? reading2.nextCursor : typeof r2.next_cursor === "string" && r2.next_cursor !== "" ? r2.next_cursor : null,
+                ...(countedB.next !== null ? { hasMore: true, nextCursor: countedB.next, counted: true } : {}), ...(countedB.unread ? { unread: true } : {}),
                 checkedParams: broaderParams,
                 chargedUsd: r2.charge_usd ?? 0,
               };
@@ -3548,6 +3596,8 @@ export interface ScoutFinding {
   sets: number;
   examinedCount?: number;
   stopReason?: StopReason | null;
+  /** Pages counted by position were left unread: the text never says the source shows no more. */
+  readInPart?: boolean;
   relatedAccounts?: RelatedAccountCandidate[];
   builtStep?: BuiltStep;
   probedPlatformSearchRows?: number;
@@ -3734,20 +3784,22 @@ function smallerFundedTarget(plan: PricedPlan, stage: PricedStage, capPoints?: n
  * (a next cursor) means the source holds more than a page: nothing to report, execution pages through it. A failed call makes the answer uncertain (not exhausted): the customer is never asked on a guess.
  */
 export async function scoutYield(
-  a: { option: ToolOption; mapCode: string; firstRows: ReadonlyArray<Record<string, unknown>>; hasMore: boolean; nextCursor?: string | null; otherHasMore?: boolean; extraRows?: ReadonlyArray<Record<string, unknown>>; requested: number; initialMeasured?: number;
+  a: { option: ToolOption; mapCode: string; firstRows: ReadonlyArray<Record<string, unknown>>; hasMore: boolean; nextCursor?: string | null; otherHasMore?: boolean; counted?: boolean; unread?: boolean; extraRows?: ReadonlyArray<Record<string, unknown>>; requested: number; initialMeasured?: number;
        onSample?: (firstParams: Record<string, unknown>, rows: ReadonlyArray<Record<string, unknown>>, chargedUsd: number) => void },
-  deps: Pick<LlmPlannerDeps, "probe" | "readPage" | "log">,
+  deps: Pick<LlmPlannerDeps, "probe" | "readPage" | "log"> & Partial<Pick<LlmPlannerDeps, "catalog" | "countedRoom">>,
 ): Promise<{ found: number; exhausted: boolean; sets: number }> {
   const ids = new Set<string>([...a.firstRows, ...(a.extraRows ?? [])].map(rowKeyOf));
   const reviewed = missionPageOf(a.option.endpoint.id);
   const healthy = Math.min(THIN_PAGE_ROWS, a.requested);
   let sets = 1 + (a.initialMeasured ?? 0);
   let measured = a.initialMeasured ?? 0;
+  // a page that exists by count and is not asked: the source is not called finished
+  let unread = a.unread === true;
   // a FULL first page with a next page, or another tool's: the source holds more than a page: nothing to report, execution pages through it
   if (a.otherHasMore || (a.hasMore && a.firstRows.length >= healthy)) return { found: ids.size, exhausted: false, sets };
   // a refused or failed measurement (the gateway lets planning sample a source twice) ends the measuring: what was gathered before it decides, provided at least one more search was read than the first
-  const stopped = (): { found: number; exhausted: boolean; sets: number } => ({ found: ids.size, exhausted: !reviewed && measured >= 1 && ids.size < Math.max(1, Math.ceil(a.requested * SCOUT_SHORT_SHARE)), sets });
-  const read = async (params: Record<string, unknown>, firstParams: Record<string, unknown>): Promise<{ ok: true; rows: Array<Record<string, unknown>>; next: string | null } | { ok: false; transient?: boolean }> => {
+  const stopped = (): { found: number; exhausted: boolean; sets: number } => ({ found: ids.size, exhausted: !unread && !reviewed && measured >= 1 && ids.size < Math.max(1, Math.ceil(a.requested * SCOUT_SHORT_SHARE)), sets });
+  const read = async (params: Record<string, unknown>, firstParams: Record<string, unknown>, byPosition = false): Promise<{ ok: true; rows: Array<Record<string, unknown>>; next: string | null; counted?: boolean } | { ok: false; transient?: boolean }> => {
     const r = await deps.probe(a.option.endpoint.id, sealJobSize(a.option.endpoint, params, a.requested));
     sets += 1;
     if (!r.ok) {
@@ -3761,12 +3813,15 @@ export async function scoutYield(
     if (page === null) return { ok: false };
     const reading = reviewed ? readShape(page, { ...hintsOf(a.option.endpoint), missionPage: reviewed }) : null;
     if (reading && (reading.listStrategy === "declared_missing" || (reading.hasMore === true && !reading.nextCursor))) return { ok: false };
-    const next = reading ? reading.nextCursor : legacyNext;
+    const byCount = deps.catalog ? countedPage(a.option.endpoint, a.option.cursor ?? pagingAdvanceKey(a.option.endpoint), params, r, deps.catalog, deps.countedRoom?.(a.option.endpoint.id)) : { next: null, unread: false };
+    if (byCount.unread) unread = true;
+    const next = reading ? reading.nextCursor : legacyNext ?? byCount.next;
     measured += 1;
     if (reading && reading.rows.length === 0) return { ok: true, rows: [], next };
     const rows = runMap(a.mapCode, page);
-    a.onSample?.(firstParams, rows, effectiveChargeUsd(r as { charge_usd?: number | null; reserved_usd?: number | null }));
-    return { ok: true, rows, next };
+    // a page reached by a counted position does not re-measure the size of a page: the price sample stays as it was
+    if (!byPosition) a.onSample?.(firstParams, rows, effectiveChargeUsd(r as { charge_usd?: number | null; reserved_usd?: number | null }));
+    return { ok: true, rows, next, counted: byCount.next !== null };
   };
   // a THIN first page with a next page: follow the cursor for a few pages and count (the provider may page through a filtered, almost empty list)
   const cursorParam = a.option.cursor ?? pagingAdvanceKey(a.option.endpoint);
@@ -3775,11 +3830,12 @@ export async function scoutYield(
     const visited = new Set<string>();
     if (cursor) visited.add(cursor);
     for (let i = 0; i < MAX_SCOUT_PAGES && cursor && ids.size < a.requested; i += 1) {
-      const inputCursor = reviewed ? pageInputValue(cursor, reviewed) : cursor;
+      const inputCursor = reviewed ? pageInputValue(cursor, reviewed) : a.counted ? countedInput(a.option.endpoint, cursorParam, cursor) : cursor;
       if (inputCursor === null) return stopped();
-      const got = await read({ ...a.option.params, [cursorParam]: inputCursor }, a.option.params);
+      const got = await read({ ...a.option.params, [cursorParam]: inputCursor }, a.option.params, a.counted === true);
       if (!got.ok) {
-        if (got.transient) return { found: ids.size, exhausted: false, sets };
+        // a counted page that was refused or failed stays open: the source is not called finished
+        if (got.transient || a.counted) return { found: ids.size, exhausted: false, sets };
         return stopped();
       }
       if (reviewed && got.rows.length === 0 && got.next) {
@@ -3788,12 +3844,12 @@ export async function scoutYield(
       const before = ids.size;
       for (const row of got.rows) ids.add(rowKeyOf(row));
       if (reviewed && got.next && visited.has(got.next)) return stopped();
-      cursor = got.next;
+      cursor = a.counted && ids.size === before ? null : got.next;
       if (cursor) visited.add(cursor);
       // a followed page that is full again: the source holds more
       if (got.rows.length >= healthy && ids.size > before) return { found: ids.size, exhausted: false, sets };
     }
-    if (reviewed && cursor) return { found: ids.size, exhausted: false, sets };
+    if ((reviewed || a.counted) && cursor) return { found: ids.size, exhausted: false, sets };
   }
   for (const params of a.option.more.slice(0, MAX_SCOUT_SETS)) {
     if (ids.size >= a.requested) break;
@@ -3804,8 +3860,16 @@ export async function scoutYield(
     }
     for (const row of got.rows) ids.add(rowKeyOf(row));
     if (got.rows.length >= healthy || (reviewed && got.next)) return { found: ids.size, exhausted: false, sets };
+    // a thin set of a source paged by count is not finished before its next page is asked once
+    if (got.counted && got.next && cursorParam && ids.size < a.requested) {
+      const before = ids.size;
+      const further = await read({ ...params, [cursorParam]: countedInput(a.option.endpoint, cursorParam, got.next) }, params, true);
+      if (!further.ok) { unread = true; continue; }
+      for (const row of further.rows) ids.add(rowKeyOf(row));
+      if (ids.size > before) return { found: ids.size, exhausted: false, sets };
+    }
   }
-  return { found: ids.size, exhausted: ids.size < a.requested, sets };
+  return { found: ids.size, exhausted: !unread && ids.size < a.requested, sets };
 }
 
 /** The numbers written in a text, with Arabic-Indic digits and separators read as plain integers. */
@@ -3981,11 +4045,12 @@ export function scoutFallbackAr(
     }
     const requestedByCustomer = (f.step.count?.total ?? null) !== null && customerNumbers.has(String(f.step.count?.total));
     const hasExamined = (f.examinedCount ?? 0) >= f.found && (f.examinedCount ?? 0) > 0 && !(!requestedByCustomer && f.examinedCount === f.requested && f.requested >= 200);
+    const sourceEndAr = f.readInPart ? "وقرأنا جزءًا من المصدر فقط، وما بعده لم نتأكد منه" : "ولا يعرض المصدر أكثر من ذلك لهذه الشروط";
     const examinedClause = hasExamined ? ` وفحصنا ${countAr(f.examinedCount!, noun)}` : "";
     if (!requestedByCustomer) {
-      return `جرّبنا البحث عن ${title} في ${platformName}${examinedClause} بالشروط التي كتبتها فوجدنا نحو ${toArabicDigits(f.found)} فقط، ولا يعرض المصدر أكثر من ذلك لهذه الشروط.`;
+      return `جرّبنا البحث عن ${title} في ${platformName}${examinedClause} بالشروط التي كتبتها فوجدنا نحو ${toArabicDigits(f.found)} فقط، ${sourceEndAr}.`;
     }
-    return `جرّبنا البحث عن ${title} في ${platformName}${examinedClause} بالشروط التي كتبتها فوجدنا نحو ${toArabicDigits(f.found)} فقط من ${toArabicDigits(f.requested)} طلبتها، ولا يعرض المصدر أكثر من ذلك لهذه الشروط.`;
+    return `جرّبنا البحث عن ${title} في ${platformName}${examinedClause} بالشروط التي كتبتها فوجدنا نحو ${toArabicDigits(f.found)} فقط من ${toArabicDigits(f.requested)} طلبتها، ${sourceEndAr}.`;
   });
   const factsGiven = wideningFacts !== undefined;
   const resolvedFacts = factsGiven ? wideningFacts : buildCatalogWideningFacts(weak, undefined, null);
@@ -4514,6 +4579,8 @@ export async function scoutQuestion(
 
   const message = customerSafe(str(answer.message_ar), 700, said);
   if (!message) return { question_ar: fallback.question_ar, options_ar };
+  // the model does not know that pages were left unread: the sentence of the code says it
+  if (weak.some((f) => f.readInPart)) return { question_ar: fallback.question_ar, options_ar };
 
   // Only numbers appearing in customer messages, actual search results (found, examined, sets, relatedAccounts),
   // or widening facts' addable_rows are allowed; prices (max_price_points, min_charge_points) must NOT appear
@@ -4862,13 +4929,13 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       } else if (b.timelineAcceptedCount !== undefined) {
         const pagesScanned = Math.max(1, b.callIds.length);
         const onTopicPerPage = Math.floor(b.timelineAcceptedCount / pagesScanned);
-        const honestRemaining = (!b.timelineExhausted && b.hasMore && onTopicPerPage > 0) ? onTopicPerPage : 0;
+        const honestRemaining = (!b.timelineExhausted && b.hasMore && !b.counted && onTopicPerPage > 0) ? onTopicPerPage : 0;
         const reachable = Math.max(1, Math.min(b.timelineAcceptedCount + honestRemaining, DEFAULT_COUNT));
         planned = Math.max(1, Math.min(MAX_STEP_ITEMS, reachable));
         if (!listIn) assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
       } else {
         const sampleCount = b.sampleRows.length;
-        const reachable = b.hasMore ? Math.max(1, Math.min(b.rowsPerPage * 2, 20)) : Math.max(1, sampleCount);
+        const reachable = b.hasMore && !b.counted ? Math.max(1, Math.min(b.rowsPerPage * 2, 20)) : Math.max(1, sampleCount);
         planned = Math.max(1, Math.min(MAX_STEP_ITEMS, reachable));
         if (!listIn) assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
       }
@@ -4889,7 +4956,9 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     }
     plannedOf.set(s.key, planned);
     // THE REAL SAMPLE IS SMALL (live X, 15 Nov 2026: the account's precise searches gave 0 and 2 for a request of 400): said before approval, with the honest consequence; the customer pays only for what is delivered
-    if (!listInput && !s.parent && !b.hasMore && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
+    // pages that were not read are said before approval: no "this is all", and no silent promise of the full count
+    if (!listInput && !s.parent && (b.unread || (b.counted && b.hasMore && ((b.pagesRead ?? 1) < 2 || b.timelineAcceptedCount !== undefined))) && b.sampleRows.length < planned) notes.push(`${stageUnitAr}: قرأنا جزءًا من المصدر فقط، وما بعده لم نتأكد منه، فقد يصلك أقل من ${toArabicDigits(planned)}، ولن تدفع إلا مقابل ما يُسلَّم.`);
+    if (!listInput && !s.parent && !b.hasMore && !b.unread && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
     // DT-20261209-card-honesty (b): only the conditions this step carries (the model's list is its own claim)
     const askedGap = askedNotCarried(b.option.notCarried, s);
     if (askedGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${askedGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
