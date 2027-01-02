@@ -320,6 +320,7 @@ describe("DT-20270102-locality: prompts, planner, card disclosure, and execution
         logs: [],
       }),
       addEvent: async () => undefined,
+      now: () => NOW,
       deadlineMs: NOW + 3_600_000,
       sleep: async () => undefined,
     });
