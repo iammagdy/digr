@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import ExcelJS from "exceljs";
 import { loadTregCatalog } from "../src/lib/treg/catalog";
 import { planWithLlm, runMap, type PlannerModel } from "../agent/src/llmPlanner/planner";
 import { createReviewer, formatJudgeRowText, hasReadableJudgeText } from "../agent/src/review";
@@ -6,9 +7,11 @@ import { executionSpecFor, readJudged, saveJudged } from "../agent/src/researchS
 import { ingestRows, type IngestDeps } from "../agent/src/items/ingest";
 import { ItemStore } from "../agent/src/items/itemStore";
 import { createMemoryStore } from "../agent/src/memoryStore";
+import { buildMissionFiles } from "../agent/src/workbook";
 import { AGENT_REVIEW_ROW_CHARS } from "../src/lib/agentMission/constants";
 import { billedUnits } from "../src/lib/agentMission/billableRows";
 import { stagePriceInputs, type PricedPlan } from "../src/lib/agentMission/plan";
+import { publicPlanOf } from "../src/lib/agentMission/overLimit";
 import { priceMissionByCode } from "../src/lib/agentMission/price";
 
 const catalog = loadTregCatalog();
@@ -754,5 +757,125 @@ describe("DT-20270102-judge-sees-text", () => {
     const st = directStage({ relevance: { entity: true, text_columns: ["text"], subject_ar: "شركات تقنية", terms: ["تقنية"], review: true } });
     const d = await runIngest(st, [{ id: "c1", text: ["المركز", "الوطني"], x_details: TOPIC }], "truth", undefined, false);
     expect(d.asked[0]?.text).toBe("المركز,الوطني");
+  });
+
+  async function runReplacementExtraHeadings(extra: Array<{ key: string; title_ar: string; path: string[] }>) {
+    const pages = new Map<string, unknown>();
+    const byId = new Map<string, unknown>();
+    const step = {
+      key: "posts", platform: "reddit", capability: "reddit.search.posts", title_ar: "المنشورات",
+      topic: TOPIC, source: null, parent: null, deliver: true, search_terms: [TOPIC], fields_wanted: ["اسم الكاتب"],
+      period: null, count: { total: 10, per_parent: null, all: false },
+    };
+    const fake = fakePlannerModel({
+      request: `عشر منشورات عن ${TOPIC}`,
+      step,
+      toolOptions: [
+        { endpoint_id: "scrapecreators.reddit.search.posts", params: { query: TOPIC, sort: "relevance" }, params_json: `{"query":"${TOPIC}","sort":"relevance"}`, cursor_input: null, parent_input: null, more_params: [] },
+        { endpoint_id: "crawl4ai.reddit.search.posts", params: { query: "ذكاء اصطناعي", sort: "new" }, params_json: '{"query":"ذكاء اصطناعي","sort":"new"}', cursor_input: null, parent_input: null, more_params: [] },
+      ],
+      fieldMapFor: (user) => user.includes("scrapecreators.reddit.search.posts")
+        ? { fields: { id: ["id"], text: ["text"], link: ["url"], author: ["who"] }, extra: [], required_columns: ["author"] }
+        : { fields: { id: ["id"], link: ["url"], text: ["text"], author: ["who"] }, extra },
+      prompts: [],
+    });
+    const probe = async (id: string) => {
+      const isSecond = id === "crawl4ai.reddit.search.posts";
+      const call_id = isSecond ? "c_2" : "c_1";
+      const posts = Array.from({ length: 10 }, (_, i) => isSecond
+        ? { id: `b${i}`, url: `https://reddit.com/b${i}`, text: ON_TOPIC(i), who: `كاتب ${i}`, attributes: { details: `تفصيل مستقل ${i}`, second: `ملاحظة أخرى ${i}` } }
+        : { id: `a${i}`, url: `https://reddit.com/a${i}`, text: `كرة القدم ${i}`, who: `ناشر ${i}` });
+      const page = { success: true, posts, after: null };
+      pages.set(call_id, page);
+      byId.set(id, page);
+      return { ok: true, call_id, http_status: 200, rows_in_page: 10, has_more: false, next_cursor: null, charge_usd: 0.001, shape: null, first_rows: [], warnings: [], saved: call_id };
+    };
+
+    const res: any = await planWithLlm(
+      { request: `عشر منشورات عن ${TOPIC}`, words: [`عشر منشورات عن ${TOPIC}`], scoutAllowed: false } as any,
+      { model: fake.model, probe, catalog, today: "2027-01-02", access: null, readPage: async (id: string) => pages.get(id), log: () => undefined } as any,
+    );
+    expect(res.kind).toBe("plan");
+    const stage = res.plan.stages[0];
+    expect(stage.endpoint_id).toBe("crawl4ai.reddit.search.posts");
+    expect(stage.columns.find((c: any) => c.key === "author")?.required).toBe(true);
+
+    const mapped = runMap(stage.engine.map_code, byId.get(stage.endpoint_id)) as any[];
+    const d = await runIngest(stage, mapped, "truth", res.plan);
+    expect(d.accepted).toHaveLength(10);
+    const card = publicPlanOf(res.plan);
+    const file = await buildMissionFiles(res.plan, { posts: d.items.acceptedRows("posts") });
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(file.xlsx as any);
+    const xlsxValues = book.worksheets.flatMap((ws) => ws.getSheetValues().flat().filter(Boolean).map((v) => String(v)));
+    return { card, file, xlsxValues };
+  }
+
+  it.each([
+    { label: "a: endpoint id heading", title: "تفاصيل crawl4ai.reddit.search.posts", forbidden: "crawl4ai.reddit.search.posts", expected: "تفاصيل إضافية ٢", safe: false },
+    { label: "b: Arabic provider name heading", title: "نتيجة تريج", forbidden: "تريج", expected: "تفاصيل إضافية ٢", safe: false },
+    { label: "c: safe heading", title: "التفاصيل العامة", forbidden: null, expected: "التفاصيل العامة", safe: true },
+  ])("T14 ($label) + d: replacement source extra heading checked on card, XLSX, and CSV while keeping both column values", async ({ title, forbidden, expected }) => {
+    const { card, file, xlsxValues } = await runReplacementExtraHeadings([
+      { key: "details", title_ar: title, path: ["attributes", "details"] },
+      { key: "second", title_ar: "تفاصيل إضافية ١", path: ["attributes", "second"] },
+    ]);
+
+    const cardCols = card.stages[0].columns;
+    const cardHeading = cardCols.find((c: any) => c.key === "x_details")?.title_ar;
+    const cardSecond = cardCols.find((c: any) => c.key === "x_second")?.title_ar;
+    expect(cardHeading).toBe(expected);
+    expect(cardSecond).toBe("تفاصيل إضافية ١");
+    expect(xlsxValues).toContain(expected);
+    expect(xlsxValues).toContain("تفاصيل إضافية ١");
+    expect(file.csv).toContain(expected);
+    expect(file.csv).toContain("تفاصيل إضافية ١");
+
+    if (forbidden) {
+      expect(JSON.stringify(card)).not.toContain(forbidden);
+      expect(JSON.stringify(card)).not.toContain(title);
+      expect(xlsxValues.join("\n")).not.toContain(forbidden);
+      expect(xlsxValues.join("\n")).not.toContain(title);
+      expect(file.csv).not.toContain(forbidden);
+      expect(file.csv).not.toContain(title);
+    }
+
+    // d: both extra columns keep their values on card, reopened XLSX, and CSV
+    expect((card.stages[0].sample_rows[0] as any).x_details).toBe("تفصيل مستقل 0");
+    expect((card.stages[0].sample_rows[0] as any).x_second).toBe("ملاحظة أخرى 0");
+    expect(xlsxValues).toContain("تفصيل مستقل 0");
+    expect(xlsxValues).toContain("ملاحظة أخرى 0");
+    expect(file.csv).toContain("تفصيل مستقل 0");
+    expect(file.csv).toContain("ملاحظة أخرى 0");
+  });
+
+  it("T14 (e): two unsafe headings in one replacement source get two different replacement names and both columns are kept", async () => {
+    const { card, file, xlsxValues } = await runReplacementExtraHeadings([
+      { key: "details", title_ar: "تفاصيل crawl4ai.reddit.search.posts", path: ["attributes", "details"] },
+      { key: "second", title_ar: "نتيجة تريج", path: ["attributes", "second"] },
+    ]);
+
+    const cardCols = card.stages[0].columns;
+    const h1 = cardCols.find((c: any) => c.key === "x_details")?.title_ar;
+    const h2 = cardCols.find((c: any) => c.key === "x_second")?.title_ar;
+    expect(h1).toBe("تفاصيل إضافية ١");
+    expect(h2).toBe("تفاصيل إضافية ٢");
+    expect(h1).not.toBe(h2);
+
+    for (const h of [h1!, h2!]) {
+      expect(xlsxValues).toContain(h);
+      expect(file.csv).toContain(h);
+    }
+    for (const forbidden of ["crawl4ai.reddit.search.posts", "تريج"]) {
+      expect(JSON.stringify(card)).not.toContain(forbidden);
+      expect(xlsxValues.join("\n")).not.toContain(forbidden);
+      expect(file.csv).not.toContain(forbidden);
+    }
+    expect((card.stages[0].sample_rows[0] as any).x_details).toBe("تفصيل مستقل 0");
+    expect((card.stages[0].sample_rows[0] as any).x_second).toBe("ملاحظة أخرى 0");
+    expect(xlsxValues).toContain("تفصيل مستقل 0");
+    expect(xlsxValues).toContain("ملاحظة أخرى 0");
+    expect(file.csv).toContain("تفصيل مستقل 0");
+    expect(file.csv).toContain("ملاحظة أخرى 0");
   });
 });

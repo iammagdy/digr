@@ -3109,7 +3109,21 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         if (builtStep && primaryWasEmpty) {
           builtStep.option = second.option;
           builtStep.mapCode = second.mapCode;
-          if (second.columns) { const held = builtStep.columns; builtStep.columns = [...held, ...second.columns.filter((c) => !held.some((h) => h.key === c.key))]; }
+          if (second.columns) {
+            const held = builtStep.columns;
+            const added = second.columns.filter((c) => !held.some((h) => h.key === c.key));
+            const used = new Set([...held, ...added].map((c) => toArabicDigits(c.title_ar.trim().replace(/\s+/g, " "))));
+            let next = 1;
+            builtStep.columns = [...held, ...added.map((c) => {
+              if (!c.key.startsWith("x_")) return c;
+              const checked = checkCustomerText(c.title_ar, { maxChars: 80 });
+              if (!checked.issues.length) return { ...c, title_ar: checked.text };
+              let title_ar: string;
+              do { title_ar = `تفاصيل إضافية ${toArabicDigits(String(next++))}`; } while (used.has(title_ar));
+              used.add(title_ar);
+              return { ...c, title_ar };
+            })];
+          }
           // D-0522 (v3): the promoted recipe brings ITS OWN trusted place keys with its mapping (the old primary's never prove the new one's rows)
           if (builtStep.placeKeys !== undefined) builtStep.placeKeys = [...(second.placeKeys ?? [])];
           builtStep.ownDateKeys = second.ownDateKeys ? [...second.ownDateKeys] : undefined;

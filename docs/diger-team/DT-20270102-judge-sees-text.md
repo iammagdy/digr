@@ -10,6 +10,7 @@
   - إضافة الحقل الاختياري (`requireCurrent?: boolean`) لمدخلات (`Reviewer.review`) وتخطي ذاكرة (`deps.known`) في (`createReviewer`) لما يكون (`requireCurrent`) مفعّل، مع الإبقاء على السلوك الحالي لباقي الصفوف.
 - تعديل (`agent/src/llmPlanner/planner.ts`):
   - تمرير أعمدة المصدر البديل (`second.columns`) على (`BuiltStep["second"]`) عند استبدال مصدر أول فاضي (`primaryWasEmpty`) وإلحاق الأعمدة الناقصة بس في آخر (`builtStep.columns`) مع الحفاظ على الأعمدة الموجودة وإشارات (`required` و`parent_field`) كما هي.
+  - فحص عناوين الأعمدة المضافة عبر فحص نص العميل، واستبدال أي عنوان غير صالح بعنوان محايد مرقّم مع الإبقاء على العمود وقيمه.
 - تعديل (`agent/src/items/ingest.ts`):
   - تفعيل (`allowFallback`) فقط عند (`!writtenOnly && spec.judge === "model"`) عشان مراحل الشركات وغير الموديل تفضل مطابقة للأساس حرفيًا.
   - ترقية صفوف (`no_text`) اللي ليها نص مقروء إلى (`uncertain`) وإرسالها كلها للمراجعة الحالية مع (`requireCurrent: true`) في حلقة (`uncertain`) من غير استثناء عينات البطاقة ومن غير تمرير أي حكم تخطيطي قديم.
