@@ -634,6 +634,55 @@ export function checkPlaces(raw: unknown, words?: ReadonlyArray<string>): PlaceS
   return out;
 }
 
+const HAS_ARABIC_LETTER = /[\u0621-\u064A\u0671-\u06D3]/;
+
+/**
+ * Builds up to 5 deduplicated web fallback phrases, appending each validated place when a phrase does not already name one
+ * (label_ar for Arabic-letter phrases, value otherwise), ordered phrase-first across places.
+ */
+export function webSearchPhrases(
+  topic: string | null | undefined,
+  searchTerms: ReadonlyArray<string> | undefined,
+  places?: ReadonlyArray<PlaceSpec>,
+): string[] {
+  const base = [...new Set(
+    [topic, ...(Array.isArray(searchTerms) ? searchTerms : [])]
+      .map((t) => String(t ?? "").trim())
+      .filter((t) => t.length >= 2),
+  )];
+  const validPlaces = (places ?? []).filter(
+    (p) => Boolean(p && typeof p.label_ar === "string" && p.label_ar.trim() && typeof p.value === "string" && p.value.trim()),
+  );
+  if (validPlaces.length === 0) return base.slice(0, 5);
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (phrase: string) => {
+    if (!seen.has(phrase)) {
+      seen.add(phrase);
+      out.push(phrase);
+    }
+  };
+  for (const phrase of base) {
+    const lower = phrase.toLowerCase();
+    const hasPlace = validPlaces.some((p) =>
+      [p.said, p.label_ar, p.value]
+        .map((s) => String(s ?? "").trim().toLowerCase())
+        .some((needle) => needle.length > 0 && lower.includes(needle)),
+    );
+    if (hasPlace) {
+      pushUnique(phrase);
+    } else {
+      const arabic = HAS_ARABIC_LETTER.test(phrase);
+      for (const p of validPlaces) {
+        pushUnique(`${phrase} ${arabic ? p.label_ar.trim() : p.value.trim()}`);
+      }
+    }
+    if (out.length >= 5) break;
+  }
+  return out.slice(0, 5);
+}
+
 export function toolChoicePrompt(step: UnderstoodStep, candidates: ReadonlyArray<CatalogEndpoint>, today: string, parentSample: ReadonlyArray<Record<string, unknown>> | null, catalog?: TregCatalog, customerWords?: ReadonlyArray<string>): string {
   const { places: _places, ...view } = step;
   const includeWords = !step.parent && Boolean(customerWords && customerWords.length > 0);
@@ -2595,7 +2644,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     // also proves a direct web tool on the step's own search phrases; execution reads it after every catalog tool has run out.
     const webFallbacks: NonNullable<BuiltStep["webFallbacks"]> = [];
     const webRows: Array<Record<string, unknown>> = [];
-    const phrases = [...new Set([step.topic, ...(Array.isArray(step.search_terms) ? step.search_terms : [])].map((t) => String(t ?? "").trim()).filter((t) => t.length >= 2))].slice(0, 5);
+    const phrases = webSearchPhrases(step.topic, step.search_terms, step.places);
     let triedFirstWeb = false;
     const webEligible = !step.parent && Boolean(step.topic) && /(^|\.)(search|serp|news|articles?)(\.|$)/.test(String(step.capability ?? "")) && (!got.hasMore || got.counted) && sampleRows.length + secondRows.length < (step.count.total ?? DEFAULT_COUNT) && phrases.length > 0;
     const searchOrNews = /(^|\.)(search|news)(\.|$)/.test(String(step.capability ?? ""));

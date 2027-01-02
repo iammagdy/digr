@@ -11,10 +11,12 @@ import {
   chooseTools,
   planWithLlm,
   toolChoicePrompt,
+  webSearchPhrases,
   type LlmPlannerDeps,
   type PlannerModel,
   type UnderstoodStep,
 } from "../agent/src/llmPlanner/planner";
+import { directWebEndpoints } from "../agent/src/llmPlanner/catalogView";
 import { runEngine } from "../agent/src/engine/run";
 import { RAW_PATH, type Gateway } from "../agent/src/gateway";
 import { ItemStore } from "../agent/src/items/itemStore";
@@ -1009,5 +1011,372 @@ describe("DT-20270102-locality: prompts, planner, card disclosure, and execution
     ]) {
       expect(checkCustomerText(line).issues).toEqual([]);
     }
+  });
+});
+
+describe("DT-20270102-locality: web fallback searches carry customer city (O-1002-FIX1)", () => {
+  const catalog = loadTregCatalog();
+  const webTools = directWebEndpoints({ contextdev: true, firecrawl: true });
+
+  async function runWebFallbackCase(opts: {
+    topic: string;
+    searchTerms: string[];
+    places: Array<{ said: string; label_ar: string; value: string }>;
+    country?: string | null;
+    requestText?: string;
+    firstWebEmpty?: boolean;
+    scoutAllowed?: boolean;
+  }) {
+    const requestText = opts.requestText ?? "عايز ٥٠ وظيفة مهندسين في القاهرة";
+    const probeCalls: Array<{ endpointId: string; params: Record<string, unknown> }> = [];
+    const pages = new Map<string, unknown>();
+    let seq = 0;
+    const model: PlannerModel = async ({ tool }) => {
+      if (tool?.name === "request_plan") {
+        return {
+          input: {
+            decision: "plan",
+            understanding_ar: "وظائف مهندسين في القاهرة",
+            steps: [makeStep({
+              topic: opts.topic,
+              search_terms: opts.searchTerms,
+              country: opts.country === undefined ? "القاهرة" : opts.country,
+            })],
+          },
+          costUsd: 0.001,
+        };
+      }
+      if (tool?.name === "tool_choice") {
+        const loc = opts.places[0]?.value ?? "Egypt";
+        return {
+          input: {
+            options: [
+              {
+                endpoint_id: JOBS_EP,
+                params_json: JSON.stringify({ search: "engineer", location: loc }),
+                cursor_input: "page",
+                more_params_json: [],
+                conditions_not_carried: ["country"],
+              },
+              {
+                endpoint_id: "apify.linkedin.search.jobs",
+                params_json: JSON.stringify({ query: "engineer", location: loc }),
+                cursor_input: "cursor",
+                more_params_json: [],
+                conditions_not_carried: ["country"],
+              },
+            ],
+            unit_noun: "وظيفة",
+            places: opts.places,
+          },
+          costUsd: 0.001,
+        };
+      }
+      if (tool?.name === "field_map") {
+        return {
+          input: {
+            fields: { id: ["id"], text: ["title"], author: ["company", "name"], posted_at: ["postedDate"], link: ["url"] },
+            extra: [],
+          },
+          costUsd: 0.001,
+        };
+      }
+      if (tool?.name === "scout_report") {
+        return {
+          input: { message_ar: "لقينا ٢٠ وظيفة مهندسين فقط، تحب نسلم الموجود؟", options: [{ kind: "take_found", stem_ar: "تسليم الموجود" }] },
+          costUsd: 0.001,
+        };
+      }
+      return {
+        input: { matches: Array.from({ length: 15 }, (_, i) => ({ id: `j_${i + 1}`, match: true })) },
+        costUsd: 0,
+      };
+    };
+
+    const res = await planWithLlm(
+      { words: [requestText], request: requestText, scoutAllowed: opts.scoutAllowed ?? false },
+      {
+        model,
+        catalog,
+        access: null,
+        today: "2027-01-02",
+        webTools,
+        probe: async (endpointId, params) => {
+          seq += 1;
+          const call_id = `c_${seq}`;
+          probeCalls.push({ endpointId, params: { ...params } });
+          if (endpointId === "contextdev.search") {
+            if (opts.firstWebEmpty) {
+              pages.set(call_id, { rows: [] });
+              return { ok: true, call_id, http_status: 200, rows_in_page: 0, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: call_id };
+            }
+            const rows = Array.from({ length: 10 }, (_, i) => ({ id: `cd_${i + 1}`, title: `وظيفة مهندس ${i + 1}`, url: `https://web.example/cd/${i + 1}`, description: "القاهرة" }));
+            pages.set(call_id, { rows });
+            return { ok: true, call_id, http_status: 200, rows_in_page: 10, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: call_id };
+          }
+          if (endpointId === "firecrawl.search") {
+            const rows = Array.from({ length: 15 }, (_, i) => ({ id: `fc_${i + 1}`, title: `وظيفة مهندس ${i + 1}`, url: `https://web.example/fc/${i + 1}`, description: "القاهرة" }));
+            pages.set(call_id, { rows });
+            return { ok: true, call_id, http_status: 200, rows_in_page: 15, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: call_id };
+          }
+          if (endpointId === "apify.linkedin.search.jobs") {
+            pages.set(call_id, { output: { data: { items: makeJobsPage(10, "ap").elements } } });
+            return { ok: true, call_id, http_status: 200, rows_in_page: 10, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: call_id };
+          }
+          pages.set(call_id, makeJobsPage(10, "ha"));
+          return { ok: true, call_id, http_status: 200, rows_in_page: 10, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: call_id };
+        },
+        readPage: async (callId) => pages.get(callId) ?? null,
+      },
+    );
+    return { res, probeCalls };
+  }
+
+  it("A_run1_shape_carries_city_in_all_5_web_sets_of_both_web_tools_and_shows_all_line", async () => {
+    const { res, probeCalls } = await runWebFallbackCase({
+      topic: "وظائف مهندسين",
+      searchTerms: ["مهندس", "مهندسين", "مطلوب مهندس", "مهندس مدني"],
+      places: [{ said: "القاهرة", label_ar: "القاهرة", value: "Cairo, Egypt" }],
+    });
+    expect(res.kind).toBe("plan");
+    if (res.kind !== "plan") return;
+
+    const alts = res.plan.stages[0]!.engine!.alternatives ?? [];
+    const cdSets = alts.filter((a) => a.endpoint_id === "contextdev.search");
+    const fcSets = alts.filter((a) => a.endpoint_id === "firecrawl.search");
+    expect(cdSets).toHaveLength(5);
+    expect(fcSets).toHaveLength(5);
+    const expectedQueries = [
+      "وظائف مهندسين القاهرة",
+      "مهندس القاهرة",
+      "مهندسين القاهرة",
+      "مطلوب مهندس القاهرة",
+      "مهندس مدني القاهرة",
+    ];
+    expect(cdSets.map((s) => (s.params as { query: string }).query)).toEqual(expectedQueries);
+    expect(fcSets.map((s) => (s.params as { query: string }).query)).toEqual(expectedQueries);
+    for (const s of [...cdSets, ...fcSets]) {
+      expect(String((s.params as { query: string }).query)).toContain("القاهرة");
+    }
+    const cdProbe = probeCalls.find((p) => p.endpointId === "contextdev.search");
+    expect(cdProbe?.params.query).toBe("وظائف مهندسين القاهرة");
+
+    const pub = customerPlanView(res.plan, { now: NOW });
+    expect(pub.notes_ar).toContain("هنبحث في القاهرة، لكن مش كل نتيجة فيها مكان واضح، فممكن تظهر نتائج من أماكن تانية.");
+    expect(pub.notes_ar?.some((n) => n.includes("في المصادر اللي بتسمح بده"))).toBe(false);
+    expect(sealCardParity(res.plan).issues).toEqual([]);
+  });
+
+  it("B_no_place_keeps_web_sets_notes_and_quote_byte_identical_to_baseline", async () => {
+    const { res } = await runWebFallbackCase({
+      topic: "وظائف مهندسين",
+      searchTerms: ["مهندس", "مهندسين", "مطلوب مهندس", "مهندس مدني"],
+      places: [],
+      country: null,
+    });
+    expect(res.kind).toBe("plan");
+    if (res.kind !== "plan") return;
+
+    const alts = res.plan.stages[0]!.engine!.alternatives ?? [];
+    const cdSets = alts.filter((a) => a.endpoint_id === "contextdev.search");
+    const fcSets = alts.filter((a) => a.endpoint_id === "firecrawl.search");
+    const expectedQueries = ["وظائف مهندسين", "مهندس", "مهندسين", "مطلوب مهندس", "مهندس مدني"];
+    expect(cdSets.map((s) => s.params)).toEqual(expectedQueries.map((query) => ({ query, limit: 30 })));
+    expect(fcSets.map((s) => s.params)).toEqual(expectedQueries.map((query) => ({ query, limit: 30 })));
+    expect(customerPlanView(res.plan, { now: NOW }).notes_ar).toEqual(res.plan.notes_ar);
+    expect(webSearchPhrases("وظائف مهندسين", ["مهندس", "مهندسين", "مطلوب مهندس", "مهندس مدني"], undefined)).toEqual(expectedQueries);
+    expect(webSearchPhrases("وظائف مهندسين", ["مهندس", "مهندسين", "مطلوب مهندس", "مهندس مدني"], [])).toEqual(expectedQueries);
+    expect(res.plan.price.unitPricePoints).toBeGreaterThan(0);
+    expect(res.plan.price.reservePoints).toBeGreaterThan(0);
+    expect(res.plan.price.maxChargePoints).toBeGreaterThan(0);
+  });
+
+  it("C_phrase_already_containing_place_is_not_given_city_twice", async () => {
+    const { res } = await runWebFallbackCase({
+      topic: "وظائف مهندسين",
+      searchTerms: ["مهندسين في القاهرة", "مهندس"],
+      places: [{ said: "القاهرة", label_ar: "القاهرة", value: "Cairo, Egypt" }],
+    });
+    expect(res.kind).toBe("plan");
+    if (res.kind !== "plan") return;
+
+    const cdSets = (res.plan.stages[0]!.engine!.alternatives ?? []).filter((a) => a.endpoint_id === "contextdev.search");
+    expect(cdSets.map((s) => (s.params as { query: string }).query)).toEqual([
+      "وظائف مهندسين القاهرة",
+      "مهندسين في القاهرة",
+      "مهندس القاهرة",
+    ]);
+  });
+
+  it("D_english_term_gets_place_value", async () => {
+    const { res } = await runWebFallbackCase({
+      topic: "وظائف مهندسين",
+      searchTerms: ["software engineer"],
+      places: [{ said: "القاهرة", label_ar: "القاهرة", value: "Cairo, Egypt" }],
+    });
+    expect(res.kind).toBe("plan");
+    if (res.kind !== "plan") return;
+
+    const cdSets = (res.plan.stages[0]!.engine!.alternatives ?? []).filter((a) => a.endpoint_id === "contextdev.search");
+    expect(cdSets.map((s) => (s.params as { query: string }).query)).toEqual([
+      "وظائف مهندسين القاهرة",
+      "software engineer Cairo, Egypt",
+    ]);
+  });
+
+  it("E_two_places_with_five_terms_cover_both_places_capped_at_5", async () => {
+    const { res } = await runWebFallbackCase({
+      requestText: "عايز ٥٠ وظيفة مهندسين في القاهرة والإسكندرية",
+      topic: "وظائف مهندسين",
+      searchTerms: ["مهندس", "مهندسين", "مطلوب مهندس", "مهندس مدني"],
+      places: [
+        { said: "القاهرة", label_ar: "القاهرة", value: "Cairo, Egypt" },
+        { said: "الإسكندرية", label_ar: "الإسكندرية", value: "Alexandria, Egypt" },
+      ],
+    });
+    expect(res.kind).toBe("plan");
+    if (res.kind !== "plan") return;
+
+    const cdSets = (res.plan.stages[0]!.engine!.alternatives ?? []).filter((a) => a.endpoint_id === "contextdev.search");
+    const fcSets = (res.plan.stages[0]!.engine!.alternatives ?? []).filter((a) => a.endpoint_id === "firecrawl.search");
+    expect(cdSets).toHaveLength(5);
+    expect(fcSets).toHaveLength(5);
+    expect(cdSets.map((s) => (s.params as { query: string }).query)).toEqual([
+      "وظائف مهندسين القاهرة",
+      "وظائف مهندسين الإسكندرية",
+      "مهندس القاهرة",
+      "مهندس الإسكندرية",
+      "مهندسين القاهرة",
+    ]);
+  });
+
+  it("F_quote_hold_and_max_points_of_case_A_equal_no_place_baseline_with_same_call_count", async () => {
+    const withCity = await runWebFallbackCase({
+      topic: "وظائف مهندسين",
+      searchTerms: ["مهندس", "مهندسين", "مطلوب مهندس", "مهندس مدني"],
+      places: [{ said: "القاهرة", label_ar: "القاهرة", value: "Cairo, Egypt" }],
+    });
+    const withoutCity = await runWebFallbackCase({
+      topic: "وظائف مهندسين",
+      searchTerms: ["مهندس", "مهندسين", "مطلوب مهندس", "مهندس مدني"],
+      places: [],
+      country: null,
+    });
+    expect(withCity.res.kind).toBe("plan");
+    expect(withoutCity.res.kind).toBe("plan");
+    if (withCity.res.kind !== "plan" || withoutCity.res.kind !== "plan") return;
+
+    expect(withCity.probeCalls.length).toBe(withoutCity.probeCalls.length);
+    expect(withCity.res.plan.price.unitPricePoints).toBe(withoutCity.res.plan.price.unitPricePoints);
+    expect(withCity.res.plan.price.reservePoints).toBe(withoutCity.res.plan.price.reservePoints);
+    expect(withCity.res.plan.price.maxChargePoints).toBe(withoutCity.res.plan.price.maxChargePoints);
+  });
+
+  it("G_first_web_tool_empty_one_probe_of_second_tool_carries_city", async () => {
+    const { res, probeCalls } = await runWebFallbackCase({
+      topic: "وظائف مهندسين",
+      searchTerms: ["مهندس", "مهندسين"],
+      places: [{ said: "القاهرة", label_ar: "القاهرة", value: "Cairo, Egypt" }],
+      firstWebEmpty: true,
+    });
+    expect(res.kind).toBe("plan");
+    if (res.kind !== "plan") return;
+
+    const fcProbes = probeCalls.filter((p) => p.endpointId === "firecrawl.search");
+    expect(fcProbes).toHaveLength(1);
+    expect(fcProbes[0]!.params.query).toBe("وظائف مهندسين القاهرة");
+
+    const fcSets = (res.plan.stages[0]!.engine!.alternatives ?? []).filter((a) => a.endpoint_id === "firecrawl.search");
+    expect(fcSets.map((s) => (s.params as { query: string }).query)).toEqual(["وظائف مهندسين القاهرة"]);
+  });
+
+  it("H_saved_plan_restored_on_turn2_keeps_stored_sets_byte_for_byte", async () => {
+    const requestText = "عايز ٥٠ وظيفة مهندسين في القاهرة";
+    const model1: PlannerModel = async ({ tool }) => {
+      if (tool?.name === "request_plan") {
+        return {
+          input: {
+            decision: "plan",
+            understanding_ar: "وظائف مهندسين في القاهرة",
+            steps: [makeStep({ topic: "وظائف مهندسين", search_terms: ["مهندس"], country: "القاهرة" })],
+          },
+          costUsd: 0.001,
+        };
+      }
+      if (tool?.name === "tool_choice") {
+        return {
+          input: {
+            options: [{
+              endpoint_id: JOBS_EP,
+              params_json: JSON.stringify({ search: "engineer", location: "Cairo, Egypt" }),
+              cursor_input: "page",
+              more_params_json: [JSON.stringify({ search: "software engineer", location: "Cairo, Egypt" })],
+              conditions_not_carried: ["country"],
+            }],
+            unit_noun: "وظيفة",
+            places: [{ said: "القاهرة", label_ar: "القاهرة", value: "Cairo, Egypt" }],
+          },
+          costUsd: 0.001,
+        };
+      }
+      if (tool?.name === "field_map") {
+        return { input: { fields: { id: ["id"], text: ["title"], link: ["url"] }, extra: [] }, costUsd: 0.001 };
+      }
+      if (tool?.name === "scout_report") {
+        return { input: { message_ar: "لقينا ٥ وظائف مهندسين فقط، تحب نسلم الموجود؟", options: [{ kind: "take_found", stem_ar: "تسليم الموجود" }] }, costUsd: 0.001 };
+      }
+      return { input: { matches: Array.from({ length: 5 }, (_, i) => ({ id: `j_${i + 1}`, match: true })) }, costUsd: 0 };
+    };
+    let probeN = 0;
+    const turn1 = await planWithLlm({ words: [requestText], request: requestText }, {
+      model: model1,
+      catalog,
+      access: null,
+      today: "2027-01-02",
+      webTools,
+      probe: async (ep) => {
+        probeN += 1;
+        if (ep === "contextdev.search" || ep === "firecrawl.search") {
+          return { ok: true, call_id: `w_${probeN}`, http_status: 200, rows_in_page: 0, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: `w_${probeN}` };
+        }
+        return { ok: true, call_id: `s_${probeN}`, http_status: 200, rows_in_page: probeN === 1 ? 5 : 0, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: `s_${probeN}` };
+      },
+      readPage: async (id) => id === "s_1" ? makeJobsPage(5) : makeJobsPage(0),
+    });
+    expect(turn1.kind).toBe("question");
+    if (turn1.kind !== "question") return;
+    const snap = turn1.scoutSnapshot!;
+    const savedParams = JSON.stringify(snap[0]!.params);
+    const savedMore = JSON.stringify(snap[0]!.more);
+
+    const turn2 = await planWithLlm(
+      { words: [requestText], request: requestText, answer: "تسليم الموجود", priorScout: snap },
+      {
+        model: async ({ tool }) => {
+          if (tool?.name === "request_plan") {
+            return {
+              input: {
+                decision: "plan",
+                understanding_ar: "وظائف مهندسين في القاهرة",
+                accepts_available: true,
+                steps: [makeStep({ topic: "وظائف مهندسين", search_terms: ["مهندس"], country: "القاهرة" })],
+              },
+              costUsd: 0,
+            };
+          }
+          throw new Error(`unexpected model call ${tool?.name}`);
+        },
+        catalog,
+        access: null,
+        today: "2027-01-02",
+        webTools,
+        probe: async () => { throw new Error("turn 2 should reuse snapshot"); },
+        readPage: async () => { throw new Error("turn 2 should reuse snapshot"); },
+      },
+    );
+    expect(turn2.kind).toBe("plan");
+    if (turn2.kind !== "plan") return;
+    expect(JSON.stringify(turn2.plan.stages[0]!.engine!.params)).toBe(savedParams);
+    expect(JSON.stringify((turn2.plan.stages[0]!.engine!.alternatives ?? []).map((a) => a.params))).toBe(savedMore);
   });
 });
