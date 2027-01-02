@@ -244,7 +244,7 @@ describe("the last round takes nothing away", () => {
   it.each([{ fail: 500 }, { fail: 429 }, { refuse: "daily_cap" }, { refuse: "over_budget" }, { refuse: "recording_unavailable" }] as Answer[])("a counted page that answers %o costs no parent its turn, and is asked once", async (bad) => {
     const r = await sim(family(T, 6, 20), { answer: (p, e) => e === NEWS ? { rows: 6, tag: "Co" } : at(p) === "start" ? { rows: 30, tag: p.q, good: (i) => i < 12 } : bad });
     expect(r.rows.c).toBe(72); expect(r.sent.filter((s) => s.e === T).slice(0, 6).every((s) => at(s.p) === "start")).toBe(true);
-    expect(new Set(r.sent.map((s) => JSON.stringify(s))).size).toBe(r.sent.length); expect(r.stops.c).toBe("source_exhausted");
+    expect(new Set(r.sent.map((s) => JSON.stringify(s))).size).toBe(r.sent.length); expect(r.stops.c).toBe("refuse" in bad && bad.refuse === "over_budget" ? "budget" : "source_exhausted");
   });
   it("the next stage is read before the first stage's counted pages", async () => {
     const one = cardOf(T, 60); const second = { ...cardOf(H, 60).stages[0], key: "b" }; const card = { ...one, stages: [one.stages[0], second] };
