@@ -2594,6 +2594,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     let judgeAffirmative = false;
     let judgedRows = 0;
     let judgedMatches = 0;
+    let replaced = { rows: 0, matches: 0 };   // judged rows of a first source the second one replaced: not evidence about the source the plan keeps
     const allExaminedRows: Array<Record<string, unknown>> = [...sampleRows];
     const examinedKeys = new Set<string>(sampleRows.map(rowKeyOf));
     const stepAcceptedIds = new Set<string>();
@@ -2811,6 +2812,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     //    follow second's cursor up to maxCallsForStep (4 pages of second) with the same chronological cutoff, repeated/terminal cursor stops, and model judge.
     if (step.topic && secondRows.length > 0 && (sampleRows.length < target || offSubject())) {
       const primaryWasEmpty = sampleRows.length === 0;
+      const beforeSecond = { rows: judgedRows, matches: judgedMatches };
       const existingKeys = new Set(sampleRows.map(rowKeyOf));
       allExaminedRows.push(...secondRows);
       for (const r of secondRows) examinedKeys.add(rowKeyOf(r));
@@ -2959,6 +2961,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           builtStep.nextCursor = second.nextCursor ?? null;
           builtStep.pagesRead = 1 + secondPagesProbed;
           builtStep.second = undefined;
+          if (judgedRows > beforeSecond.rows) replaced = beforeSecond;   // a second source with no judged row of its own keeps the totals: evidence is never emptied
         }
       }
     }
@@ -2968,8 +2971,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       builtStepAfterScan.acceptedIds = [...stepAcceptedIds];
     }
     if (builtStepAfterScan && !isTimelineScan && judgedRows > 0) {
-      builtStepAfterScan.sampleExamined = judgedRows;
-      builtStepAfterScan.sampleMatching = judgedMatches;
+      builtStepAfterScan.sampleExamined = judgedRows - replaced.rows;
+      builtStepAfterScan.sampleMatching = judgedMatches - replaced.matches;
       noteOffSubject(u, judgedEvidenceOf(builtStepAfterScan));
     }
 
