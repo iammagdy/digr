@@ -53,6 +53,8 @@ import { CONDITION_KIND_OF_FILTER, PR5_COPY, fillCopy } from "../../../src/lib/a
 import { REVIEW_SYSTEM, reviewPrompt, formatJudgeRowText } from "../review";
 import { getCircuitBreaker } from "../../../src/lib/treg/circuitBreaker";
 import { sessionRestriction } from "../../../src/lib/agentMission/sources";
+import { cairoDayEndExclusiveMs } from "../../../src/lib/agentMission/cairoTime";
+import { mappedKeysForPeriod, ownDateKeysOf, stageMappedKeysOf } from "./periodSample";
 import type { RelatedAccountCandidate } from "./widening";
 import {
   freezeTimeWindow,
@@ -131,6 +133,7 @@ export interface PriorScoutStepSnapshot {
   carryKeys: string[];
   /** D-0522 (v3): the trusted place keys of the recipe (absent on a snapshot an older worker wrote: no trusted place). */
   placeKeys?: string[];
+  ownDateKeys?: string[];
   found: number;
   requested: number;
   /** D4 (v2): the judged sample counts of a non-timeline step (absent on older snapshots, timeline steps and failed judges: yield 1). */
@@ -1075,11 +1078,12 @@ interface BuiltStep {
   parentBinds?: ParentBind[];
   /** D-0522 (v3): the mapped keys that carry the row's OWN trusted place on this recipe (placeBinding.ts). Set only when the step asked a place; absent: nothing trusted (the place is not enforced). */
   placeKeys?: string[];
+  ownDateKeys?: string[];
   sampleRows: Array<Record<string, unknown>>; rowsPerPage: number; callIds: string[]; hasMore: boolean; nextCursor?: string | null;
   /** Actual number of pages read on the active option during planning (excluding failed/empty probes of other options). */
   pagesRead?: number;
   /** A SECOND tool that also answered on a real page, with its own proven mapping: execution continues with it when the first tool's input sets run out (another index gives other items). */
-  second?: { option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number };
+  second?: { option: ToolOption; mapCode: string; mappedKeys?: string[]; ownDateKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number };
   /** Additional alternate tools across sub-providers that also answered on a real page. */
   alternates?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number }>;
   sample?: PageSample;
@@ -2168,6 +2172,7 @@ function canonicalFundedFilters(filters: Record<string, unknown>, request: Funde
 }
 
 export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps): Promise<LlmPlanResult> {
+  const periodNowMs = (() => { const end = cairoDayEndExclusiveMs(deps.today); return Number.isFinite(end) ? end - 1 : Date.now(); })();
   const cost = { usd: 0 };
   const ask = asker(deps, cost);
   const checked = await understandRequest(input, deps, cost);
@@ -2286,6 +2291,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
 
     const parent = step.parent ? built.get(step.parent) ?? null : null;
     if (step.parent && !parent) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: STEP_UNREAD_REASON_AR }); continue; }
+    const applyPeriodRules = Boolean(step.period && !step.parent && !isLookupStep(step, u.steps));
     if (u.accepts_available && !step.parent && input.priorScout && input.priorScout.length > 0) {
       // r11 fix: match on structure only — platform, normalised source, and stepKey/capability/single-step.
       // Do NOT compare topic text: the model may rephrase the topic between turns (live msn_c41586cf).
@@ -2333,6 +2339,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           ...restoredContact,
           carryKeys: [...snap.carryKeys],
           ...(step.country ? { placeKeys: [...(snap.placeKeys ?? [])] } : {}),
+          ...(applyPeriodRules ? (snap.ownDateKeys !== undefined ? { ownDateKeys: [...snap.ownDateKeys] } : snap.sampleRows.length > 0 ? { ownDateKeys: ownDateKeysOf(snap.sampleRows, snap.columns, periodNowMs) } : {}) : {}),
           sampleRows: snap.sampleRows.map((r) => ({ ...r })),
           sample: restoredSample,
           rowsPerPage: Math.max(1, snap.rowsPerPage),
@@ -2496,7 +2503,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               const entry = {
                 option: got2.option,
                 mapCode: code2,
-                mappedKeys: keysOfRows(rows2),
+                mappedKeys: applyPeriodRules ? mappedKeysForPeriod(keysOfRows(rows2), rows2, columns, periodNowMs) : keysOfRows(rows2),
+                ...(applyPeriodRules ? { ownDateKeys: ownDateKeysOf(rows2, columns, periodNowMs) } : {}),
                 ...(step.country ? { placeKeys: placed2!.placeKeys } : {}),
                 sample: pageSample(rows2, got2.checkedParams, got2.chargedUsd),
                 hasMore: got2.hasMore,
@@ -2535,7 +2543,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         if (map3) {
           const code3 = cardMapCode(pseudoCard(got3.option.endpoint, got3.listPath, map3, got3.items.length, carryFieldsOf(got3.items, map3), got3.items));
           const rows3 = runMap(code3, got3.page);
-          if (rows3.length > 0) { webFallbacks.push({ option: got3.option, mapCode: code3, mappedKeys: keysOfRows(rows3) }); webRows.push(...rows3); }
+          if (rows3.length > 0) { webFallbacks.push({ option: got3.option, mapCode: code3, mappedKeys: applyPeriodRules ? mappedKeysForPeriod(keysOfRows(rows3), rows3, columns, periodNowMs) : keysOfRows(rows3) }); webRows.push(...rows3); }
         }
       }
       deps.log?.(`llm_planner_web_fallback ${step.key} ${webTool.id} rows=${webRows.length}`);
@@ -2543,7 +2551,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const webIds = new Set((deps.webTools ?? []).map((w) => w.id));
     const taken = new Set<string>([got.option.endpoint.id, ...(second ? [second.option.endpoint.id] : []), ...(webTool && triedFirstWeb ? [webTool.id] : []), ...webFallbacks.map((w) => w.option.endpoint.id)]);
     const otherWeb = (deps.webTools ?? []).find((w) => !taken.has(w.id));
-    const proven = webFallbacks[0] ?? (webIds.has(got.option.endpoint.id) ? { option: got.option, mapCode, mappedKeys: keysOfRows(sampleRows) } : second && webIds.has(second.option.endpoint.id) ? second : undefined);
+    const proven = webFallbacks[0] ?? (webIds.has(got.option.endpoint.id) ? { option: got.option, mapCode, mappedKeys: applyPeriodRules ? mappedKeysForPeriod(keysOfRows(sampleRows), sampleRows, columns, periodNowMs) : keysOfRows(sampleRows) } : second && webIds.has(second.option.endpoint.id) ? second : undefined);
     if (otherWeb && webEligible && searchOrNews) {
       if (proven && !proven.option.parent) {
         // R3-A: the different provider reuses the PROVEN option's inputs and map: 0 billed calls, 0 model calls.
@@ -2560,7 +2568,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           if (mapFc) {
             const codeFc = cardMapCode(pseudoCard(gotFc.option.endpoint, gotFc.listPath, mapFc, gotFc.items.length, carryFieldsOf(gotFc.items, mapFc), gotFc.items));
             const rowsFc = runMap(codeFc, gotFc.page);
-            if (rowsFc.length > 0) { webFallbacks.push({ option: gotFc.option, mapCode: codeFc, mappedKeys: keysOfRows(rowsFc) }); webRows.push(...rowsFc); }   // the sample rows feed the scout (extraRows, planner.ts:571)
+            if (rowsFc.length > 0) { webFallbacks.push({ option: gotFc.option, mapCode: codeFc, mappedKeys: applyPeriodRules ? mappedKeysForPeriod(keysOfRows(rowsFc), rowsFc, columns, periodNowMs) : keysOfRows(rowsFc) }); webRows.push(...rowsFc); }   // the sample rows feed the scout (extraRows, planner.ts:571)
           }
         }
         deps.log?.(`llm_planner_web_fallback ${step.key} ${otherWeb.id} rows=${webRows.length}`);
@@ -2583,7 +2591,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
-    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(contact.unmet ? { unmetContactAr: customerSafe(contactNoteForCard(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar, contactEvidence), 240) ?? contactKindUnmetAr(contact.given_ar), unmetContactLabelAr: contact.given_ar } : {}), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
+    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(contact.unmet ? { unmetContactAr: customerSafe(contactNoteForCard(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar, contactEvidence), 240) ?? contactKindUnmetAr(contact.given_ar), unmetContactLabelAr: contact.given_ar } : {}), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), ...(step.period && !step.parent && !isLookupStep(step, u.steps) ? { ownDateKeys: ownDateKeysOf(sampleRows, columns, periodNowMs) } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
     // SCOUTING: how much does the source really hold for this request? (a source that shows one page for a query and no next page is read once for each of the model's other input sets, and the sets' items are counted once)
     // THE ITEMS OF ONE FOUND THING (the reviews of the one product the lookup found) are a top-level request in all but name: a source that answered them all on one page, with no next page, is what exists
     // (live, 16 Nov 2026: 10 Amazon reviews with no next page were planned silently as 20, and 10 were delivered)
@@ -2953,6 +2961,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           builtStep.mapCode = second.mapCode;
           // D-0522 (v3): the promoted recipe brings ITS OWN trusted place keys with its mapping (the old primary's never prove the new one's rows)
           if (builtStep.placeKeys !== undefined) builtStep.placeKeys = [...(second.placeKeys ?? [])];
+          builtStep.ownDateKeys = second.ownDateKeys ? [...second.ownDateKeys] : undefined;
           builtStep.sample = second.sample;
           builtStep.rowsPerPage = Math.max(1, second.rowsPerPage ?? second.sample?.rowsPerPage ?? secondRows.length);
           builtStep.hasMore = Boolean(second.hasMore);
@@ -3169,6 +3178,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             : {}),
           carryKeys: [...b.carryKeys],
           ...(b.placeKeys ? { placeKeys: [...b.placeKeys] } : {}),
+          ...(b.ownDateKeys !== undefined ? { ownDateKeys: [...b.ownDateKeys] } : {}),
           found: f.found,
           requested: f.requested,
           acceptedIds: judgedEvidenceOf(b) !== null ? [...new Set(b.acceptedIds ?? [])] : [...(b.acceptedIds ?? b.sampleRows.map((r) => deriveItemId(r)).filter((id): id is string => Boolean(id)))],
@@ -4793,7 +4803,7 @@ const keysOfRows = (rows: ReadonlyArray<Record<string, unknown>>): string[] => [
 
 /** The recipe's alternatives of a built step (each query variant of its own tool, the second tool, each alternate, each web fallback, with all their variants), exactly as the stage stores them. */
 function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<NonNullable<PricedStage["engine"]>["alternatives"]> {
-  const primaryKeys = keysOfRows(b.sampleRows);
+  const primaryKeys = stageMappedKeysOf(b);
   // D-0522 (v3): when the step asked a place, EVERY recipe records its trusted place keys (none: `[]`), so a recipe without them never proves place for the stage; no place asked: nothing is recorded (the plan is unchanged)
   const placeOf = (keys?: string[]): { place_keys?: string[] } => (b.step.country ? { place_keys: [...(keys ?? [])] } : {});
   return isTotalOnlyChild
@@ -4962,7 +4972,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       engine: {
         endpoint_id: b.option.endpoint.id, params: listIn && listInput ? withListItems(b.option.params, listIn.param, listIn.items, planned) : b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",
         ...(listInput ? { list_input: listInput } : {}),
-        mapped_keys: keysOfRows(b.sampleRows),
+        mapped_keys: stageMappedKeysOf(b),
         // D-0532 amend (gate: treg-company-admission D-0514): the FUNDED route binds its place through its own proven filter (allowFundedPlace), never through the trusted record: no place_keys there
         ...(s.country && options?.funded !== true ? { place_keys: [...(b.placeKeys ?? [])] } : {}),
         parent_binding: b.option.parent ? { param: b.option.parent.param, from: b.option.parent.from } : null, built_by: "code",
@@ -4978,7 +4988,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       { period: s.period, language: s.language ?? null, country: s.country ?? null, exclude: s.exclude ?? [] },
       recipes,
       { columns: b.columns, textColumns: relevance?.text_columns, isChild: Boolean(s.parent), unitAr: stageUnitAr },
-      keysOfRows(b.sampleRows),
+      stageMappedKeysOf(b),
       { allowFundedPlace: options?.allowFundedPlace },
     );
     constraintsByStage[s.key] = cc.constraints;
