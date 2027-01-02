@@ -33,7 +33,9 @@ import { repliesLinesAr } from "./repliesCard";
 import { childCardTitleAr, childRuleLinesAr } from "./childItems";
 import { platformCostNotesAr } from "./platformNotes";
 import endpointMetadataOverlay from "../../../data/treg/endpoint_metadata_overlay.json";
-import { conditionLayoutOf, unsharedKindsOf } from "./conditionLayout";
+import { conditionLayoutOf, unsharedKindsOf, uniformKind } from "./conditionLayout";
+import { COPY, GAP_CHOICE_LINE_AR, gapLinesAr, stageLabelOf } from "./gapLines";
+import type { Gap } from "./toolInput";
 import type { DateWindow } from "./dateWindow";
 import { unresolvedSourcesLineAr } from "./namedSources";
 import { PAID_SOURCES_LABEL_AR, PAID_SOURCES_NONE_AR, PAID_SOURCES_REQUIRED_AR, PAID_SOURCES_OVER_CAP_AR, FREE_ROUTE_EMPTY_AR, FREE_ROUTE_COST_UNPROVEN_AR, FREE_SHORT_LINE_AR, FREE_SHORT_BUTTON_AR } from "./paidSourcesCopy";
@@ -469,7 +471,7 @@ export interface CompiledMark {
    */
   period_gate?: boolean;
   /** LLM-FIRST PLANNER (15 Nov 2026): set ONLY on a plan the planning model understood and code checked against the catalog (agent/src/llmPlanner): what the model understood, per step. Internal audit; the card shows the summary. */
-  llm?: { understanding_ar: string; request_parts_ar?: string[]; steps: Array<{ key: string; platform: string; capability: string; displaySource?: { platform: string; capability: string | null; endpointId: string }; source: { kind: string; value: string } | null; topic: string | null; period: { from: string; to: string } | null; terms: string[]; language?: string | null; country?: string | null; exclude?: string[] }> };
+  llm?: { understanding_ar: string; request_parts_ar?: string[]; steps: Array<{ key: string; platform: string; capability: string; displaySource?: { platform: string; capability: string | null; endpointId: string }; source: { kind: string; value: string } | null; topic: string | null; period: { from: string; to: string } | null; terms: string[]; language?: string | null; country?: string | null; places?: Array<{ said: string; label_ar: string; value: string }>; exclude?: string[] }> };
 }
 
 export interface UnservedStep {
@@ -1889,13 +1891,175 @@ function publicColumn(c: PlanColumn): PlanColumn {
   return copy;
 }
 
+function valueHasPlace(v: unknown, needle: string): boolean {
+  if (!needle) return false;
+  if (typeof v === "string") return v.trim().toLowerCase().includes(needle);
+  if (Array.isArray(v)) return v.some((x) => valueHasPlace(x, needle));
+  if (v && typeof v === "object") return Object.values(v as Record<string, unknown>).some((x) => valueHasPlace(x, needle));
+  return false;
+}
+
+function projectPlaceNotes(plan: PricedPlan, notes: string[]): string[] {
+  const steps = plan.compiled?.llm?.steps ?? [];
+  const validByKey = new Map<string, Array<{ said: string; label_ar: string; value: string }>>();
+  for (const st of steps) {
+    const raw = Array.isArray(st.places) ? st.places : [];
+    const valid: Array<{ said: string; label_ar: string; value: string }> = [];
+    for (const p of raw) {
+      if (!p || typeof p !== "object") continue;
+      const said = typeof p.said === "string" ? p.said.trim() : "";
+      const labelRaw = typeof p.label_ar === "string" ? p.label_ar.trim() : "";
+      const value = typeof p.value === "string" ? p.value.trim() : "";
+      if (!said || !labelRaw || !value) continue;
+      const checked = checkCustomerText(labelRaw, { maxChars: 60 });
+      if (checked.issues.length > 0) continue;
+      valid.push({ said, label_ar: checked.text, value });
+    }
+    if (valid.length > 0) validByKey.set(st.key, valid);
+  }
+  if (validByKey.size === 0) return notes;
+
+  const constraints = plan.compiled?.constraints ?? {};
+  const stageUnitStr = (s: PricedPlan["stages"][number]): string => {
+    const u = (s as { unit_noun_ar?: unknown }).unit_noun_ar;
+    if (u && typeof u === "object" && "plural" in u && typeof (u as { plural?: unknown }).plural === "string") {
+      return (u as { plural: string }).plural;
+    }
+    if (typeof u === "string" && u.trim()) return itemNounOf(u).plural;
+    return itemNounOf(s.title_ar).plural;
+  };
+  const stageUnits = plan.stages.map((s) => ({ key: s.key, unit: stageUnitStr(s) }));
+  const scopedPlace = !uniformKind({ stages: plan.stages, compiled: { llm: true, constraints } }, "place");
+
+  const removable = new Set<string>([COPY.GAP_NONE_COUNTRY]);
+  for (const [stageKey, list] of Object.entries(constraints)) {
+    const stage = plan.stages.find((st) => st.key === stageKey);
+    const isChild = stage ? stage.parent_key !== null : false;
+    const unitAr = stage ? stageUnitStr(stage) : "";
+    for (const c of list) {
+      if (c.kind !== "place" || c.level === "full" || c.waived) continue;
+      const g: Gap = {
+        cls: "country",
+        reason: c.level === "partial" ? "not_enforced" : "no_field",
+        level: c.level,
+        ...(isChild ? { unit_ar: unitAr } : {}),
+        ...(scopedPlace ? { stage_ar: stageLabelOf(stageKey, stageUnits) } : {}),
+      };
+      const first = gapLinesAr([g])[0];
+      if (first && first !== GAP_CHOICE_LINE_AR) removable.add(first);
+    }
+  }
+
+  let out = notes.filter((n) => n === GAP_CHOICE_LINE_AR || !removable.has(n));
+  const insertBeforeChoice = (line: string) => {
+    if (out.includes(line)) return;
+    const choiceIdx = out.indexOf(GAP_CHOICE_LINE_AR);
+    if (choiceIdx >= 0) out.splice(choiceIdx, 0, line);
+    else out.push(line);
+  };
+
+  const deliveredStages = plan.stages.filter((s) => s.deliver);
+  for (const s of deliveredStages) {
+    if (validByKey.has(s.key)) continue;
+    for (const c of constraints[s.key] ?? []) {
+      if (c.kind !== "place" || c.level === "full" || c.waived) continue;
+      const g: Gap = {
+        cls: "country",
+        reason: c.level === "partial" ? "not_enforced" : "no_field",
+        level: c.level,
+        ...(s.parent_key !== null ? { unit_ar: stageUnitStr(s) } : {}),
+        ...(deliveredStages.length > 1 ? { stage_ar: stageLabelOf(s.key, stageUnits) } : {}),
+      };
+      const first = gapLinesAr([g])[0];
+      if (first && first !== GAP_CHOICE_LINE_AR) insertBeforeChoice(first);
+    }
+  }
+
+  const stageLines: Array<{ stageKey: string; lines: string[] }> = [];
+  for (const s of plan.stages) {
+    const places = validByKey.get(s.key);
+    if (!places || places.length === 0) continue;
+    const hasDeliveredChild = plan.stages.some((c) => c.parent_key === s.key && c.deliver);
+    if (!s.deliver && !hasDeliveredChild) continue;
+
+    const eng = s.engine;
+    const sets: Array<Record<string, unknown>> = eng
+      ? [
+          ...(eng.sources?.length ? eng.sources.map((x) => x.params) : [eng.params]),
+          ...(eng.alternatives ?? []).map((a) => a.params),
+        ].filter((p): p is Record<string, unknown> => Boolean(p && typeof p === "object"))
+      : [];
+
+    const placeBound = (p: { label_ar: string; value: string }, setParams: Record<string, unknown>): boolean => {
+      const valueNeedle = p.value.trim().toLowerCase();
+      const labelNeedle = p.label_ar.trim().toLowerCase();
+      return (Boolean(valueNeedle) && valueHasPlace(setParams, valueNeedle))
+        || (Boolean(labelNeedle) && valueHasPlace(setParams, labelNeedle));
+    };
+
+    const allSetsBound = sets.length > 0 && sets.every((set) => places.some((p) => placeBound(p, set)));
+    const anySetBound = sets.length > 0 && sets.some((set) => places.some((p) => placeBound(p, set)));
+    const heldPlaces = places.filter((p) => sets.some((set) => placeBound(p, set)));
+    const unheldPlaces = places.filter((p) => !sets.some((set) => placeBound(p, set)));
+    const mode: "all" | "mixed" | "none" = !anySetBound ? "none" : (allSetsBound && unheldPlaces.length === 0) ? "all" : "mixed";
+
+    const cityKeys = placeKeysOfValues(places.map((p) => p.label_ar));
+    const hasFullPlaceConstraint = (constraints[s.key] ?? []).some((c) => c.kind === "place" && c.level === "full" && !c.waived);
+    const exactCityRowFilter = hasFullPlaceConstraint
+      && cityKeys.length > 0
+      && cityKeys.every((k) => k.includes(":"))
+      && (s.filters ?? []).some((f) =>
+        f.kind === "place"
+        && isEnabled(f)
+        && f.level === "full"
+        && Array.isArray(f.places)
+        && cityKeys.every((k) => f.places!.includes(k))
+      );
+
+    const lines: string[] = [];
+    if (exactCityRowFilter) {
+      if (mode === "none") {
+        const city = places.map((p) => p.label_ar).join(" و");
+        lines.push(`المصدر ما بيسمحش بتحديد ${city} في البحث، وبنراجع المكان قبل التسليم.`);
+      }
+    } else if (mode === "all") {
+      const city = places.map((p) => p.label_ar).join(" و");
+      lines.push(`هنبحث في ${city}، لكن مش كل نتيجة فيها مكان واضح، فممكن تظهر نتائج من أماكن تانية.`);
+    } else if (mode === "mixed") {
+      const city = heldPlaces.map((p) => p.label_ar).join(" و");
+      lines.push(`هنحدد ${city} في المصادر اللي بتسمح بده، وممكن تظهر نتائج من أماكن تانية.`);
+      for (const p of unheldPlaces) {
+        lines.push(`مش هنقدر نحدد ${p.label_ar} في البحث ده، فممكن تظهر نتائج من أماكن تانية. لو ده مهم لك، اضغط «عدّل الطلب».`);
+      }
+    } else {
+      const city = places.map((p) => p.label_ar).join(" و");
+      lines.push(`مش هنقدر نحدد ${city} في البحث ده، فممكن تظهر نتائج من أماكن تانية. لو ده مهم لك، اضغط «عدّل الطلب».`);
+    }
+    if (lines.length > 0) stageLines.push({ stageKey: s.key, lines });
+  }
+
+  if (stageLines.length === 0) return out;
+  const addPrefix = stageLines.length >= 2;
+  const checkedLines: string[] = [];
+  for (const entry of stageLines) {
+    const prefix = addPrefix ? `في ${stageLabelOf(entry.stageKey, stageUnits)}، ` : "";
+    for (const rawLine of entry.lines) {
+      const checked = checkCustomerText(`${prefix}${rawLine}`);
+      if (checked.issues.length === 0) checkedLines.push(checked.text);
+    }
+  }
+  const joined = checkedLines.join(" ");
+  if (joined) insertBeforeChoice(joined);
+  return out;
+}
+
 export function customerPlanView(plan: PricedPlan, options: { now?: number } = {}) {
   const now = options.now ?? Date.now();
   const split = repliesSplitOf(plan);
   // what the card promises about the items is backed by the filters that are switched ON: a line of the model that promises one is shown only while its filter is on, and a filter that is on gets its own sentence, built by code
   const assumptions = assumptionLinesOf(plan);
   // fewer than the customer asked for: the reason the card shows next to the one target number
-  const notes = [...(plan.notes_ar ?? []), ...listCapLinesAr(plan), ...(plan.quantity?.reason_ar ? [plan.quantity.reason_ar] : []), ...childRuleLinesAr(plan.stages), ...repliesLinesAr(plan), ...roleLinesAr(plan.stages), ...priceIncludesLinesAr(plan), ...platformCostNotesAr(plan.stages), ...plan.stages.filter((s) => (s.unresolved_sources ?? []).length > 0 && (s.filters ?? []).some((f) => f.kind === "account" && isEnabled(f))).map((s) => unresolvedSourcesLineAr(s.unresolved_sources!)), ...(plan.stages.some((s) => (s.approx_dates ?? []).length > 0) ? [APPROX_DATES_CARD_LINE_AR] : [])];
+  const notes = projectPlaceNotes(plan, [...(plan.notes_ar ?? []), ...listCapLinesAr(plan), ...(plan.quantity?.reason_ar ? [plan.quantity.reason_ar] : []), ...childRuleLinesAr(plan.stages), ...repliesLinesAr(plan), ...roleLinesAr(plan.stages), ...priceIncludesLinesAr(plan), ...platformCostNotesAr(plan.stages), ...plan.stages.filter((s) => (s.unresolved_sources ?? []).length > 0 && (s.filters ?? []).some((f) => f.kind === "account" && isEnabled(f))).map((s) => unresolvedSourcesLineAr(s.unresolved_sources!)), ...(plan.stages.some((s) => (s.approx_dates ?? []).length > 0) ? [APPROX_DATES_CARD_LINE_AR] : [])]);
   const unservedSteps = plan.unserved_steps ?? [];
   const unservedResult = unservedSteps.map(unservedResultLineAr);
   const contactResult = contactResultLineAr(plan.stages.flatMap((stage) => stage.deliver ? (stage.unmet_contact_asks_ar ?? []) : []));

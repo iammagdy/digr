@@ -14,6 +14,7 @@ import { declaredRowUsd, keepsQuoteBasis, unitCost, type StageQuoteFloor } from 
 import { endpointCostUsd, loadTregCatalog, type CatalogEndpoint, type TregCatalog } from "../../../src/lib/treg/catalog";
 import type { AccountAccess } from "../../../src/lib/treg/dataPolicy";
 import { hintsOf, missionPageOf, pageInputValue, readShape } from "../../../src/lib/treg/shapeReader";
+import { countedInput, countedPage } from "./countedPage";
 import { isOrdinaryPagingInput, advanceKey, firstPagingValue, pagingAdvanceKey, pagingKind } from "../../../src/lib/treg/pagingRole";
 import { buildShapeDigest, digestValue } from "../../../src/lib/modelPlanner/digest";
 import { enginePageCapFor, executionBudgetUsd, fundingCallUsdMicro, priceMissionByCode, type ExecutionFundingRoute, type ListedMissionRate } from "../../../src/lib/agentMission/price";
@@ -30,6 +31,7 @@ import { normalizeText } from "../../../src/lib/agentMission/relevance";
 import { cardMapCode } from "../../../src/lib/agentMission/foundation/toolCards/mapCode";
 import type { ToolCard } from "../../../src/lib/agentMission/foundation/toolCards/types";
 import { normalizeDigits, toArabicDigits } from "../../../src/lib/arabicDigits";
+import { placeKeysOfValues } from "../../../src/lib/agentMission/places";
 import { checkCustomerText } from "../../../src/lib/agentMission/text";
 import { SOURCE_LABEL_FALLBACK_AR, UNAVAILABLE_WHAT_FALLBACK_AR, UNAVAILABLE_WHY_FALLBACK_AR, foreignLatinIn, labelWrittenBy, writtenLatinWords } from "../../../src/lib/agentMission/shownWords";
 import { ALL_DISPLAY_LABELS, isMultiKindPlatform, PLATFORM_AR, sourceDisplay } from "../../../src/lib/agentMission/platformLabels";
@@ -53,6 +55,8 @@ import { CONDITION_KIND_OF_FILTER, PR5_COPY, fillCopy } from "../../../src/lib/a
 import { REVIEW_SYSTEM, reviewPrompt, formatJudgeRowText } from "../review";
 import { getCircuitBreaker } from "../../../src/lib/treg/circuitBreaker";
 import { sessionRestriction } from "../../../src/lib/agentMission/sources";
+import { cairoDayEndExclusiveMs } from "../../../src/lib/agentMission/cairoTime";
+import { mappedKeysForPeriod, ownDateKeysOf, stageMappedKeysOf } from "./periodSample";
 import type { RelatedAccountCandidate } from "./widening";
 import {
   freezeTimeWindow,
@@ -88,6 +92,8 @@ export interface LlmPlannerDeps {
   probe: (endpointId: string, params: Record<string, unknown>) => Promise<GatewayCallResult>;
   /** The full raw page a successful probe saved. */
   readPage: (callId: string) => Promise<unknown | null>;
+  /** Set by planWithLlm: false when one more page reached by count would take a sample of this tool that a later step, or the plan after an answer, needs. */
+  countedRoom?: (endpointId: string) => boolean;
   pricingSettings?: unknown;
   /** Read immediately before offering a funded quote. Null means the wallet could not be checked. */
   availablePoints?: () => Promise<number | null>;
@@ -131,6 +137,8 @@ export interface PriorScoutStepSnapshot {
   carryKeys: string[];
   /** D-0522 (v3): the trusted place keys of the recipe (absent on a snapshot an older worker wrote: no trusted place). */
   placeKeys?: string[];
+  places?: PlaceSpec[];
+  ownDateKeys?: string[];
   found: number;
   requested: number;
   /** D4 (v2): the judged sample counts of a non-timeline step (absent on older snapshots, timeline steps and failed judges: yield 1). */
@@ -181,11 +189,13 @@ export interface FundedCondition { key: string; names: string[]; /** D-0313: the
 export const fundedOfferDigest = (held: Record<string, string[]>): string =>
   paramsSignature(Object.fromEntries(Object.entries(held).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, [...v].sort()])));
 
+export interface PlaceSpec { said: string; label_ar: string; value: string }
+
 export interface UnderstoodStep {
   key: string; title_ar: string; /** The singular unit word the planning model wrote for ONE row of this step, in the answer of its tool choice (a noun of the closed table); absent until the tool is chosen, and when the model wrote none or one outside the table. */ unit_noun?: string | null; /** A2d: the field map said each item is a person's own text. Set by code only after the sample check. */ text_items?: true; platform: string; capability: string; parent: string | null; deliver: boolean;
   count: { total: number | null; per_parent: number | null; all: boolean };
   source: { kind: string; value: string } | null; topic: string | null; search_terms: string[]; period: { from: string; to: string } | null;
-  language?: "ar" | "en" | "other" | null; country?: string | null; exclude?: Array<"replies" | "reposts">; order?: "newest" | "top" | null; fields_wanted?: string[];
+  language?: "ar" | "en" | "other" | null; country?: string | null; places?: PlaceSpec[]; exclude?: Array<"replies" | "reposts">; order?: "newest" | "top" | null; fields_wanted?: string[];
   entity?: string | null;
 }
 export interface Understanding {
@@ -242,6 +252,8 @@ export const MAX_PROBES_PER_STEP = 6;
 /** What one page is assumed to give beyond what the probe showed, for the price: further input sets repeat some items (removed as duplicates). Defined once in src/lib/agentMission/variantOverlap.ts (the /services page price reads the same number). */
 import { VARIANT_OVERLAP_FACTOR } from "../../../src/lib/agentMission/variantOverlap";
 export { VARIANT_OVERLAP_FACTOR };
+/** Samples of one source the planner's gateway allows (the default is 2): measuring what a source holds reads a few pages, and the planning runs again after the customer answers. The planning budget cap still bounds the spend. */
+export const LLM_PLANNER_MAX_SAMPLES_PER_SOURCE = 12;
 /** Further input sets read once, while planning, to measure how much a source really holds for a request (the scouting). */
 export const MAX_SCOUT_SETS = 4;
 /** A page with fewer rows than this is THIN: a next page after it does not show that the source holds more (live 16 Nov: a source offered a next page after 1 tweet). Thin searches are followed and counted. */
@@ -596,8 +608,84 @@ export function checkOptions(answer: unknown, candidates: ReadonlyArray<CatalogE
   return out;
 }
 
-export function toolChoicePrompt(step: UnderstoodStep, candidates: ReadonlyArray<CatalogEndpoint>, today: string, parentSample: ReadonlyArray<Record<string, unknown>> | null, catalog?: TregCatalog): string {
-  const view = { ...step };
+export function checkPlaces(raw: unknown, words?: ReadonlyArray<string>): PlaceSpec[] {
+  if (!Array.isArray(raw)) return [];
+  const isCountryOnlyKeys = (v: string): boolean => {
+    const keys = placeKeysOfValues([v]);
+    return keys.length > 0 && keys.every((k) => !k.includes(":"));
+  };
+  const out: PlaceSpec[] = [];
+  const seenValues = new Set<string>();
+  for (const item of raw.slice(0, 4)) {
+    if (!isObj(item)) continue;
+    const said = typeof item.said === "string" ? item.said.trim() : "";
+    const labelAr = typeof item.label_ar === "string" ? item.label_ar.trim() : "";
+    const value = typeof item.value === "string" ? item.value.trim() : "";
+    if (!said || !labelAr || !value) continue;
+    if (said.length < 2 || value.length < 3) continue;
+    if (isCountryOnlyKeys(said) && isCountryOnlyKeys(labelAr) && isCountryOnlyKeys(value)) continue;
+    if (!words?.some((m) => m.includes(said))) continue;
+    const checked = checkCustomerText(labelAr, { maxChars: 60 });
+    if (checked.issues.length > 0) continue;
+    if (seenValues.has(value)) continue;
+    seenValues.add(value);
+    out.push({ said, label_ar: checked.text, value });
+  }
+  return out;
+}
+
+const HAS_ARABIC_LETTER = /[\u0621-\u064A\u0671-\u06D3]/;
+
+/**
+ * Builds up to 5 deduplicated web fallback phrases, appending each validated place when a phrase does not already name one
+ * (label_ar for Arabic-letter phrases, value otherwise), ordered phrase-first across places.
+ */
+export function webSearchPhrases(
+  topic: string | null | undefined,
+  searchTerms: ReadonlyArray<string> | undefined,
+  places?: ReadonlyArray<PlaceSpec>,
+): string[] {
+  const base = [...new Set(
+    [topic, ...(Array.isArray(searchTerms) ? searchTerms : [])]
+      .map((t) => String(t ?? "").trim())
+      .filter((t) => t.length >= 2),
+  )];
+  const validPlaces = (places ?? []).filter(
+    (p) => Boolean(p && typeof p.label_ar === "string" && p.label_ar.trim() && typeof p.value === "string" && p.value.trim()),
+  );
+  if (validPlaces.length === 0) return base.slice(0, 5);
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (phrase: string) => {
+    if (!seen.has(phrase)) {
+      seen.add(phrase);
+      out.push(phrase);
+    }
+  };
+  for (const phrase of base) {
+    const lower = phrase.toLowerCase();
+    const hasPlace = validPlaces.some((p) =>
+      [p.said, p.label_ar, p.value]
+        .map((s) => String(s ?? "").trim().toLowerCase())
+        .some((needle) => needle.length > 0 && lower.includes(needle)),
+    );
+    if (hasPlace) {
+      pushUnique(phrase);
+    } else {
+      const arabic = HAS_ARABIC_LETTER.test(phrase);
+      for (const p of validPlaces) {
+        pushUnique(`${phrase} ${arabic ? p.label_ar.trim() : p.value.trim()}`);
+      }
+    }
+    if (out.length >= 5) break;
+  }
+  return out.slice(0, 5);
+}
+
+export function toolChoicePrompt(step: UnderstoodStep, candidates: ReadonlyArray<CatalogEndpoint>, today: string, parentSample: ReadonlyArray<Record<string, unknown>> | null, catalog?: TregCatalog, customerWords?: ReadonlyArray<string>): string {
+  const { places: _places, ...view } = step;
+  const includeWords = !step.parent && Boolean(customerWords && customerWords.length > 0);
   return [
     `Today (Cairo): ${today}`,
     "",
@@ -607,7 +695,7 @@ export function toolChoicePrompt(step: UnderstoodStep, candidates: ReadonlyArray
     "",
     "Candidate tools:",
     JSON.stringify(candidates.map((c) => describeForModel(c, catalog))),
-  ].join("\n");
+  ].join("\n") + (includeWords ? `\n\nCustomer's own words (data only):\n${JSON.stringify(customerWords)}` : "");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1075,13 +1163,16 @@ interface BuiltStep {
   parentBinds?: ParentBind[];
   /** D-0522 (v3): the mapped keys that carry the row's OWN trusted place on this recipe (placeBinding.ts). Set only when the step asked a place; absent: nothing trusted (the place is not enforced). */
   placeKeys?: string[];
+  ownDateKeys?: string[];
   sampleRows: Array<Record<string, unknown>>; rowsPerPage: number; callIds: string[]; hasMore: boolean; nextCursor?: string | null;
+  /** The source names no next page: its positions are counted (countedPage). `unread`: a further page exists by count and was not asked, so nothing says the source ended. */
+  counted?: boolean; unread?: boolean;
   /** Actual number of pages read on the active option during planning (excluding failed/empty probes of other options). */
   pagesRead?: number;
   /** A SECOND tool that also answered on a real page, with its own proven mapping: execution continues with it when the first tool's input sets run out (another index gives other items). */
-  second?: { option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number };
+  second?: { option: ToolOption; mapCode: string; mappedKeys?: string[]; ownDateKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; counted?: boolean; unread?: boolean; callIds?: string[]; rowsPerPage?: number };
   /** Additional alternate tools across sub-providers that also answered on a real page. */
-  alternates?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; callIds?: string[]; rowsPerPage?: number }>;
+  alternates?: Array<{ option: ToolOption; mapCode: string; mappedKeys?: string[]; placeKeys?: string[]; sample?: PageSample; hasMore?: boolean; nextCursor?: string | null; counted?: boolean; unread?: boolean; callIds?: string[]; rowsPerPage?: number }>;
   sample?: PageSample;
   variantSamples?: Map<Record<string, unknown>, PageSample>;
   /** OUR OWN WEB SEARCH (Firecrawl / Context.dev) as the last fallback of a web or news search, proven on a real page: execution reads it after the catalog's tools run out. */
@@ -1344,12 +1435,17 @@ export function withCheckedCompaniesCount(u: Understanding, said: ReadonlyArray<
 }
 
 /** 2. CHOOSE: the model's options for one step, checked against its candidates. */
-export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyArray<Record<string, unknown>> | null, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "webTools" | "parserTools">, cost: { usd: number } = { usd: 0 }, includeFunded = false, candidatesOverride?: ReadonlyArray<CatalogEndpoint>, funded = false): Promise<{ candidates: CatalogEndpoint[]; options: ToolOption[] }> {
+export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyArray<Record<string, unknown>> | null, deps: Pick<LlmPlannerDeps, "model" | "catalog" | "access" | "today" | "webTools" | "parserTools">, cost: { usd: number } = { usd: 0 }, includeFunded = false, candidatesOverride?: ReadonlyArray<CatalogEndpoint>, funded = false, customerWords?: ReadonlyArray<string>): Promise<{ candidates: CatalogEndpoint[]; options: ToolOption[] }> {
   const allCandidates = candidatesOverride ? [...candidatesOverride] : candidatesFor(deps.catalog, deps.access, step.platform, step.capability, 8, { includeFunded, alsoSearch: Boolean(step.source && step.topic && !step.parent), hasSource: Boolean(step.source && !step.parent), ...(deps.webTools && deps.webTools.length > 0 ? { web: deps.webTools } : {}), ...(deps.parserTools && deps.parserTools.length > 0 ? { parsers: deps.parserTools } : {}) });
   const candidates = allCandidates.filter((c) => !needsMissingSession(c));
   if (candidates.length === 0) return { candidates, options: [] };
-  const choice = await asker(deps, cost)(funded ? TOOL_CHOICE_SYSTEM_FUNDED : TOOL_CHOICE_SYSTEM, toolChoicePrompt(step, candidates, deps.today, parentSample, deps.catalog), { name: TOOL_CHOICE_TOOL, description: "The tool and its inputs for this step.", schema: funded ? TOOL_CHOICE_SCHEMA_FUNDED : TOOL_CHOICE_SCHEMA }, 3000);
+  const wordsForPrompt = !funded && !step.parent && customerWords?.length ? customerWords : undefined;
+  const choice = await asker(deps, cost)(funded ? TOOL_CHOICE_SYSTEM_FUNDED : TOOL_CHOICE_SYSTEM, toolChoicePrompt(step, candidates, deps.today, parentSample, deps.catalog, wordsForPrompt), { name: TOOL_CHOICE_TOOL, description: "The tool and its inputs for this step.", schema: funded ? TOOL_CHOICE_SCHEMA_FUNDED : TOOL_CHOICE_SCHEMA }, 3000);
   const options = checkOptions(choice, candidates, parentSample !== null);
+  if (!funded && !step.parent) {
+    const places = checkPlaces(isObj(choice) ? choice.places : undefined, customerWords);
+    if (places.length > 0) step.places = places;
+  }
   if (funded && isObj(choice) && Array.isArray(choice.options)) {
     for (const option of options) {
       const raw = (choice.options as unknown[]).find((o) => isObj(o) && str(o.endpoint_id) === option.endpoint.id);
@@ -1365,7 +1461,7 @@ export async function chooseTools(step: UnderstoodStep, parentSample: ReadonlyAr
       const freeCandidate = candidates.find((c) => isDocumentedFreeEndpoint(c) && !options.some((o) => o.endpoint.id === c.id));
       if (freeCandidate) {
         try {
-          const extra = await chooseTools(step, parentSample, deps, cost, false, [freeCandidate]);
+          const extra = await chooseTools(step, parentSample, deps, cost, false, [freeCandidate], false, customerWords);
           for (let i = extra.options.length - 1; i >= 0; i--) {
             if (!options.some((o) => o.endpoint.id === extra.options[i].endpoint.id)) {
               options.unshift(extra.options[i]);
@@ -2168,6 +2264,7 @@ function canonicalFundedFilters(filters: Record<string, unknown>, request: Funde
 }
 
 export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps): Promise<LlmPlanResult> {
+  const periodNowMs = (() => { const end = cairoDayEndExclusiveMs(deps.today); return Number.isFinite(end) ? end - 1 : Date.now(); })();
   const cost = { usd: 0 };
   const ask = asker(deps, cost);
   const checked = await understandRequest(input, deps, cost);
@@ -2217,6 +2314,19 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   await say(customerSafe(`فهمنا طلبك: ${trimEdges(u.understanding_ar, isSentenceTail, "end")}.`, 400, said) ?? "فهمنا طلبك، ونختار الآن المصادر المناسبة له.");
 
   // 2-4. EVERY STEP, parents first (the model's order already is: a parent must be an earlier step)
+  // the gateway samples one tool LLM_PLANNER_MAX_SAMPLES_PER_SOURCE times for ALL steps of the plan and for the plan after an answer: a page reached by count never takes what those need (one page and MAX_SCOUT_SETS wordings each)
+  const samplesOf = new Map<string, number>();
+  let laterSteps = new Map<string, number>();
+  const gatewayProbe = deps.probe;
+  deps = {
+    ...deps,
+    probe: async (endpointId, params) => {
+      const r = await gatewayProbe(endpointId, params);
+      if (r.ok && r.rows_in_page > 0) samplesOf.set(endpointId, (samplesOf.get(endpointId) ?? 0) + 1);
+      return r;
+    },
+    countedRoom: (endpointId) => (samplesOf.get(endpointId) ?? 0) + 1 + (1 + MAX_SCOUT_SETS) * (1 + (laterSteps.get(endpointId) ?? 0)) <= LLM_PLANNER_MAX_SAMPLES_PER_SOURCE,
+  };
   const outerDeps = deps;
   const outerProbe = deps.probe;
   const searchedByStep = new Map<string, Map<string, ReadScope>>();
@@ -2246,6 +2356,14 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
   };
   const loopSteps = u.steps;
   for (const step of loopSteps) {
+    laterSteps = new Map<string, number>();
+    for (const x of loopSteps.slice(loopSteps.indexOf(step) + 1)) {
+      const options = candidatesFor(outerDeps.catalog, outerDeps.access, x.platform, x.capability, 8, {
+        alsoSearch: Boolean(x.source && x.topic && !x.parent), hasSource: Boolean(x.source && !x.parent),
+        web: outerDeps.webTools, parsers: outerDeps.parserTools,
+      });
+      for (const id of new Set(options.map((e) => e.id))) laterSteps.set(id, (laterSteps.get(id) ?? 0) + 1);
+    }
     let stepScopes = searchedByStep.get(step.key);
     if (!stepScopes) {
       stepScopes = new Map<string, ReadScope>();
@@ -2286,6 +2404,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
 
     const parent = step.parent ? built.get(step.parent) ?? null : null;
     if (step.parent && !parent) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: STEP_UNREAD_REASON_AR }); continue; }
+    const applyPeriodRules = Boolean(step.period && !step.parent && !isLookupStep(step, u.steps));
     if (u.accepts_available && !step.parent && input.priorScout && input.priorScout.length > 0) {
       // r11 fix: match on structure only — platform, normalised source, and stepKey/capability/single-step.
       // Do NOT compare topic text: the model may rephrase the topic between turns (live msn_c41586cf).
@@ -2303,6 +2422,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       }
       if (snap && snapEndpoint) {
         step.title_ar = customerSafe(step.title_ar || snap.title_ar, 60, said) ?? "العناصر";
+        if (snap.places?.length) step.places = snap.places.map((p) => ({ ...p }));
         recordReadEndpoint(snapEndpoint, snap.params);
         const restoredOption: ToolOption = {
           endpoint: snapEndpoint,
@@ -2333,6 +2453,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           ...restoredContact,
           carryKeys: [...snap.carryKeys],
           ...(step.country ? { placeKeys: [...(snap.placeKeys ?? [])] } : {}),
+          ...(applyPeriodRules ? (snap.ownDateKeys !== undefined ? { ownDateKeys: [...snap.ownDateKeys] } : snap.sampleRows.length > 0 ? { ownDateKeys: ownDateKeysOf(snap.sampleRows, snap.columns, periodNowMs).filter((k) => snap.columns.some((c) => c.key === k) || snap.carryKeys.includes(k)) } : {}) : {}),
           sampleRows: snap.sampleRows.map((r) => ({ ...r })),
           sample: restoredSample,
           rowsPerPage: Math.max(1, snap.rowsPerPage),
@@ -2372,7 +2493,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       ? `نختار المصدر المناسب لجمع ${step.title_ar} من ${preDisplay.label_ar} ونجرب عينة حقيقية منه.`
       : "نختار المصدر المناسب ونجرب عينة حقيقية منه.";
     await say(customerSafe(preLine, 200, said), { plan_part: loopSteps.indexOf(step) + 1, plan_parts: loopSteps.length });
-    const { candidates, options } = await chooseTools(step, parent ? parent.sampleRows : null, stepDeps, cost);
+    const { candidates, options } = await chooseTools(step, parent ? parent.sampleRows : null, stepDeps, cost, false, undefined, false, customerWords);
     for (const c of candidates) knownEndpoints.set(c.id, c);
     for (const o of options) knownEndpoints.set(o.endpoint.id, o.endpoint);
     if (candidates.length === 0) { unserved.push({ key: step.key, what_ar: step.title_ar, reason_ar: "لا توجد لدينا أداة متاحة لهذه الخطوة الآن، فلن تُضاف ولن تُحسب في السعر." }); continue; }
@@ -2496,11 +2617,14 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               const entry = {
                 option: got2.option,
                 mapCode: code2,
-                mappedKeys: keysOfRows(rows2),
+                mappedKeys: applyPeriodRules ? mappedKeysForPeriod(keysOfRows(rows2), rows2, columns, periodNowMs) : keysOfRows(rows2),
+                ...(applyPeriodRules ? { ownDateKeys: ownDateKeysOf(rows2, columns, periodNowMs) } : {}),
                 ...(step.country ? { placeKeys: placed2!.placeKeys } : {}),
                 sample: pageSample(rows2, got2.checkedParams, got2.chargedUsd),
                 hasMore: got2.hasMore,
                 nextCursor: got2.nextCursor,
+                counted: got2.counted,
+                unread: got2.unread,
                 callIds: [...got2.callIds],
                 rowsPerPage: rows2.length,
               };
@@ -2520,9 +2644,9 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     // also proves a direct web tool on the step's own search phrases; execution reads it after every catalog tool has run out.
     const webFallbacks: NonNullable<BuiltStep["webFallbacks"]> = [];
     const webRows: Array<Record<string, unknown>> = [];
-    const phrases = [...new Set([step.topic, ...(Array.isArray(step.search_terms) ? step.search_terms : [])].map((t) => String(t ?? "").trim()).filter((t) => t.length >= 2))].slice(0, 5);
+    const phrases = webSearchPhrases(step.topic, step.search_terms, step.places);
     let triedFirstWeb = false;
-    const webEligible = !step.parent && Boolean(step.topic) && /(^|\.)(search|serp|news|articles?)(\.|$)/.test(String(step.capability ?? "")) && !got.hasMore && sampleRows.length + secondRows.length < (step.count.total ?? DEFAULT_COUNT) && phrases.length > 0;
+    const webEligible = !step.parent && Boolean(step.topic) && /(^|\.)(search|serp|news|articles?)(\.|$)/.test(String(step.capability ?? "")) && (!got.hasMore || got.counted) && sampleRows.length + secondRows.length < (step.count.total ?? DEFAULT_COUNT) && phrases.length > 0;
     const searchOrNews = /(^|\.)(search|news)(\.|$)/.test(String(step.capability ?? ""));
     const webTool = deps.webTools?.[0];
     const usedWeb = [got.option.endpoint.id, second?.option.endpoint.id].some((id) => (deps.webTools ?? []).some((w) => w.id === id));
@@ -2535,7 +2659,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         if (map3) {
           const code3 = cardMapCode(pseudoCard(got3.option.endpoint, got3.listPath, map3, got3.items.length, carryFieldsOf(got3.items, map3), got3.items));
           const rows3 = runMap(code3, got3.page);
-          if (rows3.length > 0) { webFallbacks.push({ option: got3.option, mapCode: code3, mappedKeys: keysOfRows(rows3) }); webRows.push(...rows3); }
+          if (rows3.length > 0) { webFallbacks.push({ option: got3.option, mapCode: code3, mappedKeys: applyPeriodRules ? mappedKeysForPeriod(keysOfRows(rows3), rows3, columns, periodNowMs) : keysOfRows(rows3) }); webRows.push(...rows3); }
         }
       }
       deps.log?.(`llm_planner_web_fallback ${step.key} ${webTool.id} rows=${webRows.length}`);
@@ -2543,7 +2667,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     const webIds = new Set((deps.webTools ?? []).map((w) => w.id));
     const taken = new Set<string>([got.option.endpoint.id, ...(second ? [second.option.endpoint.id] : []), ...(webTool && triedFirstWeb ? [webTool.id] : []), ...webFallbacks.map((w) => w.option.endpoint.id)]);
     const otherWeb = (deps.webTools ?? []).find((w) => !taken.has(w.id));
-    const proven = webFallbacks[0] ?? (webIds.has(got.option.endpoint.id) ? { option: got.option, mapCode, mappedKeys: keysOfRows(sampleRows) } : second && webIds.has(second.option.endpoint.id) ? second : undefined);
+    const proven = webFallbacks[0] ?? (webIds.has(got.option.endpoint.id) ? { option: got.option, mapCode, mappedKeys: applyPeriodRules ? mappedKeysForPeriod(keysOfRows(sampleRows), sampleRows, columns, periodNowMs) : keysOfRows(sampleRows) } : second && webIds.has(second.option.endpoint.id) ? second : undefined);
     if (otherWeb && webEligible && searchOrNews) {
       if (proven && !proven.option.parent) {
         // R3-A: the different provider reuses the PROVEN option's inputs and map: 0 billed calls, 0 model calls.
@@ -2560,7 +2684,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           if (mapFc) {
             const codeFc = cardMapCode(pseudoCard(gotFc.option.endpoint, gotFc.listPath, mapFc, gotFc.items.length, carryFieldsOf(gotFc.items, mapFc), gotFc.items));
             const rowsFc = runMap(codeFc, gotFc.page);
-            if (rowsFc.length > 0) { webFallbacks.push({ option: gotFc.option, mapCode: codeFc, mappedKeys: keysOfRows(rowsFc) }); webRows.push(...rowsFc); }   // the sample rows feed the scout (extraRows, planner.ts:571)
+            if (rowsFc.length > 0) { webFallbacks.push({ option: gotFc.option, mapCode: codeFc, mappedKeys: applyPeriodRules ? mappedKeysForPeriod(keysOfRows(rowsFc), rowsFc, columns, periodNowMs) : keysOfRows(rowsFc) }); webRows.push(...rowsFc); }   // the sample rows feed the scout (extraRows, planner.ts:571)
           }
         }
         deps.log?.(`llm_planner_web_fallback ${step.key} ${otherWeb.id} rows=${webRows.length}`);
@@ -2583,7 +2707,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       sampleRows.splice(0, sampleRows.length, sampleRows[at]!);
     }
     syncStepPeriodFromStep(step, got.option.params);
-    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(contact.unmet ? { unmetContactAr: customerSafe(contactNoteForCard(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar, contactEvidence), 240) ?? contactKindUnmetAr(contact.given_ar), unmetContactLabelAr: contact.given_ar } : {}), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
+    built.set(step.key, { step, option: got.option, mapCode, columns: flaggedColumns, carryKeys: Object.keys(carry), ...(contact.unmet ? { unmetContactAr: customerSafe(contactNoteForCard(contact.given_ar, map.unmet_asked_ar, map.unmet_given_ar, contactEvidence), 240) ?? contactKindUnmetAr(contact.given_ar), unmetContactLabelAr: contact.given_ar } : {}), ...(bound.binds.length > 0 ? { parentBinds: bound.binds } : {}), ...(step.country ? { placeKeys: placed.placeKeys } : {}), ...(step.period && !step.parent && !isLookupStep(step, u.steps) ? { ownDateKeys: ownDateKeysOf(sampleRows, columns, periodNowMs) } : {}), sampleRows, sample, variantSamples, rowsPerPage: got.items.length, callIds: got.callIds, hasMore: got.hasMore, nextCursor: got.nextCursor, counted: got.counted, unread: got.unread, ...(second ? { second } : {}), ...(alternates.length > 0 ? { alternates } : {}), ...(webFallbacks.length > 0 ? { webFallbacks } : {}), ...(isLookupStep(step, u.steps) ? { lookup: true as const } : {}), ...([...trace.emptyFreeIds].some((id) => id !== got.option.endpoint.id) ? { freeEmpty: true as const } : {}) });
     // SCOUTING: how much does the source really hold for this request? (a source that shows one page for a query and no next page is read once for each of the model's other input sets, and the sets' items are counted once)
     // THE ITEMS OF ONE FOUND THING (the reviews of the one product the lookup found) are a top-level request in all but name: a source that answered them all on one page, with no next page, is what exists
     // (live, 16 Nov 2026: 10 Amazon reviews with no next page were planned silently as 20, and 10 were delivered)
@@ -2699,14 +2823,27 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             break;
           }
 
-          const nextParams = { ...got.option.params, [cursorKey]: currentCursor };
+          const nextParams = { ...got.option.params, [cursorKey]: got.counted ? countedInput(got.option.endpoint, cursorKey, currentCursor) : currentCursor };
           const rNext = await callProbeWithTimeout(stepDeps.probe, got.option.endpoint.id, nextParams, probeTimeoutMsOf(got.option.endpoint, stepDeps.probeTimeoutMs));
-          if (!rNext.ok) break;
+          if (!rNext.ok) {
+            if (got.counted) { got.unread = true; got.nextCursor = null; }
+            break;
+          }
           cursorPagesProbed += 1;
           if (rNext.call_id) { got.callIds.push(rNext.call_id); probeCallCount += 1; }
           const nextPage = await deps.readPage(rNext.call_id);
-          if (!nextPage) break;
+          if (!nextPage) {
+            if (got.counted) { got.unread = true; got.nextCursor = null; }
+            break;
+          }
           const nextRows = runMap(mapCode, nextPage);
+          // a counted position that brings nothing new (empty, or page 1 again) is the end of the source
+          if (got.counted && nextRows.every((r) => examinedKeys.has(rowKeyOf(r)))) {
+            got.hasMore = false;
+            got.nextCursor = null;
+            stopReason = "terminal_cursor";
+            break;
+          }
           if (nextRows.length === 0) {
             stopReason = "terminal_cursor";
             break;
@@ -2749,6 +2886,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             if (!topicMatchedInSample && !isTimelineScan) {
               topicMatchedInSample = true;
               sampleRows.splice(0, sampleRows.length, ...nextOnTopic);
+              const builtForPeriod = built.get(step.key);
+              if (builtForPeriod?.ownDateKeys !== undefined) builtForPeriod.ownDateKeys = ownDateKeysOf(nextOnTopic, columns, periodNowMs);
             } else {
               topicMatchedInSample = true;
               sampleRows.push(...nextOnTopic);
@@ -2766,7 +2905,9 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             break;
           }
 
-          const nextCursorVal = typeof rNext.next_cursor === "string" && rNext.next_cursor !== "" ? rNext.next_cursor : null;
+          const counted = got.counted ? countedPage(got.option.endpoint, cursorKey, nextParams, rNext, deps.catalog, deps.countedRoom?.(got.option.endpoint.id)) : null;
+          if (counted?.unread) { got.unread = true; got.nextCursor = null; break; }
+          const nextCursorVal = counted ? counted.next : typeof rNext.next_cursor === "string" && rNext.next_cursor !== "" ? rNext.next_cursor : null;
           if (!nextCursorVal) {
             got.hasMore = false;
             got.nextCursor = null;
@@ -2796,6 +2937,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         if (builtStep) {
           builtStep.hasMore = got.hasMore;
           builtStep.nextCursor = got.nextCursor;
+          builtStep.unread = got.unread;
           builtStep.pagesRead = 1 + cursorPagesProbed;
         }
       }
@@ -2859,7 +3001,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               secStopReason = "budget_reached";
               break;
             }
-            const nextParams = { ...second.option.params, [secondCursorKey]: secCursor };
+            const nextParams: Record<string, unknown> = { ...second.option.params, [secondCursorKey]: second.counted ? countedInput(second.option.endpoint, secondCursorKey, secCursor) : secCursor };
             const rNext = await callProbeWithTimeout(stepDeps.probe, second.option.endpoint.id, nextParams, probeTimeoutMsOf(second.option.endpoint, stepDeps.probeTimeoutMs));
             if (!rNext.ok) break;
             secondPagesProbed += 1;
@@ -2870,7 +3012,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             const nextPage = await deps.readPage(rNext.call_id);
             if (!nextPage) break;
             const nextRows = runMap(second.mapCode, nextPage);
-            if (nextRows.length === 0) {
+            if (nextRows.length === 0 || (second.counted && nextRows.every((r) => examinedKeys.has(rowKeyOf(r))))) {
               second.hasMore = false;
               second.nextCursor = null;
               secStopReason = "terminal_cursor";
@@ -2919,7 +3061,9 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
               secStopReason = "window_crossed";
               break;
             }
-            const nextCursorVal = typeof rNext.next_cursor === "string" && rNext.next_cursor !== "" ? rNext.next_cursor : null;
+            const counted = second.counted ? countedPage(second.option.endpoint, secondCursorKey, nextParams, rNext, deps.catalog, deps.countedRoom?.(second.option.endpoint.id)) : null;
+            if (counted?.unread) { second.unread = true; second.nextCursor = null; break; }
+            const nextCursorVal = counted ? counted.next : typeof rNext.next_cursor === "string" && rNext.next_cursor !== "" ? rNext.next_cursor : null;
             if (!nextCursorVal) {
               second.hasMore = false;
               second.nextCursor = null;
@@ -2955,10 +3099,13 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           builtStep.mapCode = second.mapCode;
           // D-0522 (v3): the promoted recipe brings ITS OWN trusted place keys with its mapping (the old primary's never prove the new one's rows)
           if (builtStep.placeKeys !== undefined) builtStep.placeKeys = [...(second.placeKeys ?? [])];
+          builtStep.ownDateKeys = second.ownDateKeys ? [...second.ownDateKeys] : undefined;
           builtStep.sample = second.sample;
           builtStep.rowsPerPage = Math.max(1, second.rowsPerPage ?? second.sample?.rowsPerPage ?? secondRows.length);
           builtStep.hasMore = Boolean(second.hasMore);
           builtStep.nextCursor = second.nextCursor ?? null;
+          builtStep.counted = second.counted;
+          builtStep.unread = second.unread;
           builtStep.pagesRead = 1 + secondPagesProbed;
           builtStep.second = undefined;
           if (judgedRows > beforeSecond.rows) replaced = beforeSecond;   // a second source with no judged row of its own keeps the totals: evidence is never emptied
@@ -2980,7 +3127,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
       const builtStep = built.get(step.key);
       if (builtStep) {
         builtStep.timelineAcceptedCount = Math.min(step.count.total ?? sampleRows.length, sampleRows.length);
-        if (!builtStep.hasMore || (stopReason && stopReason !== "target_reached" && (stopReason === "terminal_cursor" || stopReason === "budget_reached" || stopReason === "window_crossed"))) {
+        if ((!builtStep.hasMore && !builtStep.unread) || (stopReason && stopReason !== "target_reached" && (stopReason === "terminal_cursor" || (stopReason === "budget_reached" && !builtStep.counted) || stopReason === "window_crossed"))) {
           builtStep.timelineExhausted = true;
           if (!stopReason && !builtStep.hasMore) stopReason = "terminal_cursor";
         }
@@ -3019,7 +3166,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
         probedWebRows: probedWebCount,
       });
     } else {
-      if (step.parent && built.get(step.parent)?.lookup && step.count.total !== null && input.scoutAllowed !== false && !got.hasMore && webFallbacks.length === 0) {
+      if (step.parent && built.get(step.parent)?.lookup && step.count.total !== null && input.scoutAllowed !== false && !got.hasMore && !got.unread && webFallbacks.length === 0) {
         const found = new Set(sampleRows.map(rowKeyOf)).size;
         deps.log?.(`llm_planner_scout ${step.key} found=${found} requested=${step.count.total} exhausted=${found < step.count.total} sets=1 (one found item)`);
         findings.push({
@@ -3074,7 +3221,7 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
           });
         }
       } else if (!step.parent && step.count.total !== null && input.scoutAllowed !== false && !sampleCutBelowAsk) {
-        const y = await scoutYield({ option: got.option, mapCode, firstRows: sampleRows, hasMore: isTimelineScan && stopReason ? false : got.hasMore, nextCursor: got.nextCursor, otherHasMore: secondMore, extraRows: [...secondRows, ...webRows], requested: step.count.total, initialMeasured: cursorPagesProbed,
+        const y = await scoutYield({ option: got.option, mapCode, firstRows: sampleRows, hasMore: isTimelineScan && stopReason ? false : got.hasMore, nextCursor: got.nextCursor, counted: got.counted, unread: got.unread || Boolean(second?.unread || (second?.counted && second.hasMore)), otherHasMore: secondMore, extraRows: [...secondRows, ...webRows], requested: step.count.total, initialMeasured: cursorPagesProbed,
           onSample: (params, rows, chargedUsd) => {
             const observed = pageSample(rows, params, chargedUsd);
             if (!observed.rowsPerPage) return;
@@ -3117,7 +3264,10 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
     if (n === null) continue;
     if (!((f.probedWebRows ?? 0) > 0)) f.found = n;   // AMEND2: web-proof rows (unjudged extraRows) keep main's count (R6); the judged count fixes scoutYield's own unjudged reads only
     const ev = judgedEvidenceOf(b)!;
-    if (ev.matching >= 1 && ev.matching / ev.examined < SCARCE_YIELD_SHARE) f.exhausted = true;   // scarcity trigger only (CTO 0.1)
+    if (ev.matching >= 1 && ev.matching / ev.examined < SCARCE_YIELD_SHARE) {
+      f.readInPart = !f.exhausted && Boolean(b?.counted || b?.unread);
+      f.exhausted = true;   // scarcity trigger only (CTO 0.1)
+    }
   }
   // THE CONVERSATION: the real search found far less than the customer asked for → the customer is told what was found and chooses (take it, or widen); the model re-plans from the answer. Asked at most twice per mission,
   // and never after the customer accepted what exists. Nothing is dropped and nothing is hidden: the customer decides with the facts in front of them.
@@ -3172,6 +3322,8 @@ export async function planWithLlm(input: LlmPlannerInput, deps: LlmPlannerDeps):
             : {}),
           carryKeys: [...b.carryKeys],
           ...(b.placeKeys ? { placeKeys: [...b.placeKeys] } : {}),
+          ...(f.step.places?.length ? { places: f.step.places.map((p) => ({ ...p })) } : {}),
+          ...(b.ownDateKeys !== undefined ? { ownDateKeys: [...b.ownDateKeys] } : {}),
           found: f.found,
           requested: f.requested,
           acceptedIds: judgedEvidenceOf(b) !== null ? [...new Set(b.acceptedIds ?? [])] : [...(b.acceptedIds ?? b.sampleRows.map((r) => deriveItemId(r)).filter((id): id is string => Boolean(id)))],
@@ -3283,7 +3435,7 @@ export function fallbackMap(items: ReadonlyArray<Record<string, unknown>>): Fiel
   return fields.id ? { fields, linkTemplate: null, extra: [] } : null;
 }
 
-interface Probed { option: ToolOption; page: unknown; items: Array<Record<string, unknown>>; listPath: string | null; callIds: string[]; hasMore: boolean; nextCursor: string | null; checkedParams: Record<string, unknown>; chargedUsd: number }
+interface Probed { option: ToolOption; page: unknown; items: Array<Record<string, unknown>>; listPath: string | null; callIds: string[]; hasMore: boolean; nextCursor: string | null; counted?: boolean; unread?: boolean; checkedParams: Record<string, unknown>; chargedUsd: number }
 
 /** ONE real first page per option, in the model's order; an option whose first input set is empty tries its further sets (a precise query may be empty where a broader one is not). At most MAX_PROBES_PER_STEP calls. */
 export async function probeStep(step: UnderstoodStep, options: ToolOption[], parent: BuiltStep | null, deps: LlmPlannerDeps, budget: { left: number }, trace?: { empties: number; failures: number; uncertain: boolean; emptyFreeIds?: Set<string> }, refusedEndpoints: Set<string> = new Set()): Promise<Probed | null> {
@@ -3319,7 +3471,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
         try {
           const providerError = String((r as any).message || (r as any).error || (r as any).detail || "bad_input");
           const answer = await deps.model({
-            system: "A data collection tool rejected the parameters with an HTTP 400 bad_input error. Inspect the provider's exact error message and rewrite the parameters to the simplest valid accepted form satisfying the provider's stated rules (e.g. remove invalid operators, quotes, parentheses, unsupported boolean OR expressions, or date filters; if the provider states that searches without a session allow only account queries like from:<handle>, rewrite to from:<handle> only so the model judge can filter). Do not add unrequested constraints.",
+            system: "A data collection tool rejected the parameters with an HTTP 400 bad_input error. Inspect the provider's exact error message and rewrite the parameters to the simplest valid accepted form satisfying the provider's stated rules (e.g. remove invalid operators, quotes, parentheses, unsupported boolean OR expressions, or date filters; if the provider states that searches without a session allow only account queries like from:<handle>, rewrite to from:<handle> only so the model judge can filter). Do not add unrequested constraints. Keep the customer's place wherever the provider's stated rules allow it.",
             user: `Step: ${JSON.stringify(step)}\nCandidate tool: ${JSON.stringify(describeForModel(option.endpoint))}\nRejected parameters: ${JSON.stringify(params)}\nProvider error: ${providerError}`,
             tool: {
               name: "rewrite_params",
@@ -3351,6 +3503,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
                   : buildShapeDigest(pageRewritten, option.endpoint).reading;
                 if (readingRewritten.rows.length > 0) {
                   deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} rewrite_ok rows=${readingRewritten.rows.length}`);
+                  const countedR = countedPage(option.endpoint, option.cursor ?? pagingAdvanceKey(option.endpoint), rewrittenParams, rRewritten, deps.catalog, deps.countedRoom?.(option.endpoint.id));
                   return {
                     option: { ...option, params: rewrittenParams, more: [] },
                     page: pageRewritten,
@@ -3359,6 +3512,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
                     callIds,
                     hasMore: reviewed ? Boolean(readingRewritten.nextCursor) && readingRewritten.hasMore !== false : Boolean(rRewritten.next_cursor) || rRewritten.has_more === true,
                     nextCursor: reviewed ? readingRewritten.nextCursor : typeof rRewritten.next_cursor === "string" && rRewritten.next_cursor !== "" ? rRewritten.next_cursor : null,
+                    ...(countedR.next !== null ? { hasMore: true, nextCursor: countedR.next, counted: true } : {}), ...(countedR.unread ? { unread: true } : {}),
                     checkedParams: rewrittenParams,
                     chargedUsd: effectiveChargeUsd(rRewritten as { charge_usd?: number | null; reserved_usd?: number | null }),
                   };
@@ -3396,10 +3550,12 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
     const reorderedRaw: ToolOption = setIndex === 0 ? option : { ...option, params: allSets[setIndex], more: allSets.filter((_, j) => j !== setIndex) };
     // Gate 2 P0-2: a job-only source keeps the VALIDATED sample params (sealed above), never the model's raw input set: the recipe the card carries is the one that was sampled
     const reordered: ToolOption = jobConfigOf(option.endpoint) ? { ...reorderedRaw, params } : reorderedRaw;
+    const counted = countedPage(option.endpoint, option.cursor ?? pagingAdvanceKey(option.endpoint), params, r, deps.catalog, deps.countedRoom?.(option.endpoint.id));
     return {
       option: reordered, page, items: reading.rows, listPath: reading.listPath, callIds,
       hasMore: reviewed ? Boolean(reading.nextCursor) && reading.hasMore !== false : Boolean(r.next_cursor) || r.has_more === true,
       nextCursor: reviewed ? reading.nextCursor : typeof r.next_cursor === "string" && r.next_cursor !== "" ? r.next_cursor : null,
+      ...(counted.next !== null ? { hasMore: true, nextCursor: counted.next, counted: true } : {}), ...(counted.unread ? { unread: true } : {}),
       checkedParams: params, chargedUsd: effectiveChargeUsd(r as { charge_usd?: number | null; reserved_usd?: number | null }),
     };
   };
@@ -3464,7 +3620,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
     const reviewed = missionPageOf(option.endpoint.id);
     try {
       const answer = await deps.model({
-        system: "A data search tool answered with 0 records for the given parameters. Propose ONE broader parameter variant of the SAME tool to find matching records (e.g. drop narrow city/local filter while keeping country, broaden industry or search terms, or relax specific constraints). Do not add new constraints.",
+        system: "A data search tool answered with 0 records for the given parameters. Propose ONE broader parameter variant of the SAME tool to find matching records: keep the customer's place unchanged, and broaden only the topic words or search terms. Do not add new constraints.",
         user: `Step: ${JSON.stringify(step)}\nCandidate tool: ${JSON.stringify(describeForModel(option.endpoint))}\nFailed parameters: ${JSON.stringify(option.params)}`,
         tool: {
           name: "propose_broader",
@@ -3495,6 +3651,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
               : buildShapeDigest(page2, option.endpoint).reading;
             if (reading2.rows.length > 0) {
               deps.log?.(`llm_planner_probe ${step.key} ${option.endpoint.id} broader_ok rows=${reading2.rows.length}`);
+              const countedB = countedPage(option.endpoint, option.cursor ?? pagingAdvanceKey(option.endpoint), broaderParams, r2, deps.catalog, deps.countedRoom?.(option.endpoint.id));
               return {
                 option: { ...option, params: broaderParams, more: [] },
                 page: page2,
@@ -3503,6 +3660,7 @@ export async function probeStep(step: UnderstoodStep, options: ToolOption[], par
                 callIds,
                 hasMore: reviewed ? Boolean(reading2.nextCursor) && reading2.hasMore !== false : Boolean(r2.next_cursor) || r2.has_more === true,
                 nextCursor: reviewed ? reading2.nextCursor : typeof r2.next_cursor === "string" && r2.next_cursor !== "" ? r2.next_cursor : null,
+                ...(countedB.next !== null ? { hasMore: true, nextCursor: countedB.next, counted: true } : {}), ...(countedB.unread ? { unread: true } : {}),
                 checkedParams: broaderParams,
                 chargedUsd: r2.charge_usd ?? 0,
               };
@@ -3541,6 +3699,8 @@ export interface ScoutFinding {
   sets: number;
   examinedCount?: number;
   stopReason?: StopReason | null;
+  /** Pages counted by position were left unread: the text never says the source shows no more. */
+  readInPart?: boolean;
   relatedAccounts?: RelatedAccountCandidate[];
   builtStep?: BuiltStep;
   probedPlatformSearchRows?: number;
@@ -3727,21 +3887,26 @@ function smallerFundedTarget(plan: PricedPlan, stage: PricedStage, capPoints?: n
  * (a next cursor) means the source holds more than a page: nothing to report, execution pages through it. A failed call makes the answer uncertain (not exhausted): the customer is never asked on a guess.
  */
 export async function scoutYield(
-  a: { option: ToolOption; mapCode: string; firstRows: ReadonlyArray<Record<string, unknown>>; hasMore: boolean; nextCursor?: string | null; otherHasMore?: boolean; extraRows?: ReadonlyArray<Record<string, unknown>>; requested: number; initialMeasured?: number;
+  a: { option: ToolOption; mapCode: string; firstRows: ReadonlyArray<Record<string, unknown>>; hasMore: boolean; nextCursor?: string | null; otherHasMore?: boolean; counted?: boolean; unread?: boolean; extraRows?: ReadonlyArray<Record<string, unknown>>; requested: number; initialMeasured?: number;
        onSample?: (firstParams: Record<string, unknown>, rows: ReadonlyArray<Record<string, unknown>>, chargedUsd: number) => void },
-  deps: Pick<LlmPlannerDeps, "probe" | "readPage" | "log">,
+  deps: Pick<LlmPlannerDeps, "probe" | "readPage" | "log"> & Partial<Pick<LlmPlannerDeps, "catalog" | "countedRoom" | "probeTimeoutMs">>,
 ): Promise<{ found: number; exhausted: boolean; sets: number }> {
   const ids = new Set<string>([...a.firstRows, ...(a.extraRows ?? [])].map(rowKeyOf));
   const reviewed = missionPageOf(a.option.endpoint.id);
   const healthy = Math.min(THIN_PAGE_ROWS, a.requested);
   let sets = 1 + (a.initialMeasured ?? 0);
   let measured = a.initialMeasured ?? 0;
+  // a page that exists by count and is not asked: the source is not called finished
+  let unread = a.unread === true;
   // a FULL first page with a next page, or another tool's: the source holds more than a page: nothing to report, execution pages through it
   if (a.otherHasMore || (a.hasMore && a.firstRows.length >= healthy)) return { found: ids.size, exhausted: false, sets };
   // a refused or failed measurement (the gateway lets planning sample a source twice) ends the measuring: what was gathered before it decides, provided at least one more search was read than the first
-  const stopped = (): { found: number; exhausted: boolean; sets: number } => ({ found: ids.size, exhausted: !reviewed && measured >= 1 && ids.size < Math.max(1, Math.ceil(a.requested * SCOUT_SHORT_SHARE)), sets });
-  const read = async (params: Record<string, unknown>, firstParams: Record<string, unknown>): Promise<{ ok: true; rows: Array<Record<string, unknown>>; next: string | null } | { ok: false; transient?: boolean }> => {
-    const r = await deps.probe(a.option.endpoint.id, sealJobSize(a.option.endpoint, params, a.requested));
+  const stopped = (): { found: number; exhausted: boolean; sets: number } => ({ found: ids.size, exhausted: !unread && !reviewed && measured >= 1 && ids.size < Math.max(1, Math.ceil(a.requested * SCOUT_SHORT_SHARE)), sets });
+  const read = async (params: Record<string, unknown>, firstParams: Record<string, unknown>, byPosition = false): Promise<{ ok: true; rows: Array<Record<string, unknown>>; next: string | null; counted?: boolean } | { ok: false; transient?: boolean }> => {
+    const sealed = sealJobSize(a.option.endpoint, params, a.requested);
+    const r = await (byPosition
+      ? callProbeWithTimeout(deps.probe, a.option.endpoint.id, sealed, probeTimeoutMsOf(a.option.endpoint, deps.probeTimeoutMs))
+      : deps.probe(a.option.endpoint.id, sealed));
     sets += 1;
     if (!r.ok) {
       const status = Number((r as any).http_status);
@@ -3754,12 +3919,15 @@ export async function scoutYield(
     if (page === null) return { ok: false };
     const reading = reviewed ? readShape(page, { ...hintsOf(a.option.endpoint), missionPage: reviewed }) : null;
     if (reading && (reading.listStrategy === "declared_missing" || (reading.hasMore === true && !reading.nextCursor))) return { ok: false };
-    const next = reading ? reading.nextCursor : legacyNext;
+    const byCount = deps.catalog ? countedPage(a.option.endpoint, a.option.cursor ?? pagingAdvanceKey(a.option.endpoint), params, r, deps.catalog, deps.countedRoom?.(a.option.endpoint.id)) : { next: null, unread: false };
+    if (byCount.unread) unread = true;
+    const next = reading ? reading.nextCursor : legacyNext ?? byCount.next;
     measured += 1;
     if (reading && reading.rows.length === 0) return { ok: true, rows: [], next };
     const rows = runMap(a.mapCode, page);
-    a.onSample?.(firstParams, rows, effectiveChargeUsd(r as { charge_usd?: number | null; reserved_usd?: number | null }));
-    return { ok: true, rows, next };
+    // a page reached by a counted position does not re-measure the size of a page: the price sample stays as it was
+    if (!byPosition) a.onSample?.(firstParams, rows, effectiveChargeUsd(r as { charge_usd?: number | null; reserved_usd?: number | null }));
+    return { ok: true, rows, next, counted: byCount.next !== null };
   };
   // a THIN first page with a next page: follow the cursor for a few pages and count (the provider may page through a filtered, almost empty list)
   const cursorParam = a.option.cursor ?? pagingAdvanceKey(a.option.endpoint);
@@ -3768,11 +3936,12 @@ export async function scoutYield(
     const visited = new Set<string>();
     if (cursor) visited.add(cursor);
     for (let i = 0; i < MAX_SCOUT_PAGES && cursor && ids.size < a.requested; i += 1) {
-      const inputCursor = reviewed ? pageInputValue(cursor, reviewed) : cursor;
+      const inputCursor = reviewed ? pageInputValue(cursor, reviewed) : a.counted ? countedInput(a.option.endpoint, cursorParam, cursor) : cursor;
       if (inputCursor === null) return stopped();
-      const got = await read({ ...a.option.params, [cursorParam]: inputCursor }, a.option.params);
+      const got = await read({ ...a.option.params, [cursorParam]: inputCursor }, a.option.params, a.counted === true);
       if (!got.ok) {
-        if (got.transient) return { found: ids.size, exhausted: false, sets };
+        // a counted page that was refused or failed stays open: the source is not called finished
+        if (got.transient || a.counted) return { found: ids.size, exhausted: false, sets };
         return stopped();
       }
       if (reviewed && got.rows.length === 0 && got.next) {
@@ -3781,12 +3950,12 @@ export async function scoutYield(
       const before = ids.size;
       for (const row of got.rows) ids.add(rowKeyOf(row));
       if (reviewed && got.next && visited.has(got.next)) return stopped();
-      cursor = got.next;
+      cursor = a.counted && ids.size === before ? null : got.next;
       if (cursor) visited.add(cursor);
       // a followed page that is full again: the source holds more
       if (got.rows.length >= healthy && ids.size > before) return { found: ids.size, exhausted: false, sets };
     }
-    if (reviewed && cursor) return { found: ids.size, exhausted: false, sets };
+    if ((reviewed || a.counted) && cursor) return { found: ids.size, exhausted: false, sets };
   }
   for (const params of a.option.more.slice(0, MAX_SCOUT_SETS)) {
     if (ids.size >= a.requested) break;
@@ -3797,8 +3966,16 @@ export async function scoutYield(
     }
     for (const row of got.rows) ids.add(rowKeyOf(row));
     if (got.rows.length >= healthy || (reviewed && got.next)) return { found: ids.size, exhausted: false, sets };
+    // a thin set of a source paged by count is not finished before its next page is asked once
+    if (got.counted && got.next && cursorParam && ids.size < a.requested) {
+      const before = ids.size;
+      const further = await read({ ...params, [cursorParam]: countedInput(a.option.endpoint, cursorParam, got.next) }, params, true);
+      if (!further.ok) { unread = true; continue; }
+      for (const row of further.rows) ids.add(rowKeyOf(row));
+      if (ids.size > before) return { found: ids.size, exhausted: false, sets };
+    }
   }
-  return { found: ids.size, exhausted: ids.size < a.requested, sets };
+  return { found: ids.size, exhausted: !unread && ids.size < a.requested, sets };
 }
 
 /** The numbers written in a text, with Arabic-Indic digits and separators read as plain integers. */
@@ -3974,11 +4151,12 @@ export function scoutFallbackAr(
     }
     const requestedByCustomer = (f.step.count?.total ?? null) !== null && customerNumbers.has(String(f.step.count?.total));
     const hasExamined = (f.examinedCount ?? 0) >= f.found && (f.examinedCount ?? 0) > 0 && !(!requestedByCustomer && f.examinedCount === f.requested && f.requested >= 200);
+    const sourceEndAr = f.readInPart ? "وقرأنا جزءًا من المصدر فقط، وما بعده لم نتأكد منه" : "ولا يعرض المصدر أكثر من ذلك لهذه الشروط";
     const examinedClause = hasExamined ? ` وفحصنا ${countAr(f.examinedCount!, noun)}` : "";
     if (!requestedByCustomer) {
-      return `جرّبنا البحث عن ${title} في ${platformName}${examinedClause} بالشروط التي كتبتها فوجدنا نحو ${toArabicDigits(f.found)} فقط، ولا يعرض المصدر أكثر من ذلك لهذه الشروط.`;
+      return `جرّبنا البحث عن ${title} في ${platformName}${examinedClause} بالشروط التي كتبتها فوجدنا نحو ${toArabicDigits(f.found)} فقط، ${sourceEndAr}.`;
     }
-    return `جرّبنا البحث عن ${title} في ${platformName}${examinedClause} بالشروط التي كتبتها فوجدنا نحو ${toArabicDigits(f.found)} فقط من ${toArabicDigits(f.requested)} طلبتها، ولا يعرض المصدر أكثر من ذلك لهذه الشروط.`;
+    return `جرّبنا البحث عن ${title} في ${platformName}${examinedClause} بالشروط التي كتبتها فوجدنا نحو ${toArabicDigits(f.found)} فقط من ${toArabicDigits(f.requested)} طلبتها، ${sourceEndAr}.`;
   });
   const factsGiven = wideningFacts !== undefined;
   const resolvedFacts = factsGiven ? wideningFacts : buildCatalogWideningFacts(weak, undefined, null);
@@ -4507,6 +4685,8 @@ export async function scoutQuestion(
 
   const message = customerSafe(str(answer.message_ar), 700, said);
   if (!message) return { question_ar: fallback.question_ar, options_ar };
+  // the model does not know that pages were left unread: the sentence of the code says it
+  if (weak.some((f) => f.readInPart)) return { question_ar: fallback.question_ar, options_ar };
 
   // Only numbers appearing in customer messages, actual search results (found, examined, sets, relatedAccounts),
   // or widening facts' addable_rows are allowed; prices (max_price_points, min_charge_points) must NOT appear
@@ -4796,7 +4976,7 @@ const keysOfRows = (rows: ReadonlyArray<Record<string, unknown>>): string[] => [
 
 /** The recipe's alternatives of a built step (each query variant of its own tool, the second tool, each alternate, each web fallback, with all their variants), exactly as the stage stores them. */
 function alternativesOf(b: BuiltStep, isTotalOnlyChild: boolean): NonNullable<NonNullable<PricedStage["engine"]>["alternatives"]> {
-  const primaryKeys = keysOfRows(b.sampleRows);
+  const primaryKeys = stageMappedKeysOf(b);
   // D-0522 (v3): when the step asked a place, EVERY recipe records its trusted place keys (none: `[]`), so a recipe without them never proves place for the stage; no place asked: nothing is recorded (the plan is unchanged)
   const placeOf = (keys?: string[]): { place_keys?: string[] } => (b.step.country ? { place_keys: [...(keys ?? [])] } : {});
   return isTotalOnlyChild
@@ -4855,13 +5035,13 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       } else if (b.timelineAcceptedCount !== undefined) {
         const pagesScanned = Math.max(1, b.callIds.length);
         const onTopicPerPage = Math.floor(b.timelineAcceptedCount / pagesScanned);
-        const honestRemaining = (!b.timelineExhausted && b.hasMore && onTopicPerPage > 0) ? onTopicPerPage : 0;
+        const honestRemaining = (!b.timelineExhausted && b.hasMore && !b.counted && onTopicPerPage > 0) ? onTopicPerPage : 0;
         const reachable = Math.max(1, Math.min(b.timelineAcceptedCount + honestRemaining, DEFAULT_COUNT));
         planned = Math.max(1, Math.min(MAX_STEP_ITEMS, reachable));
         if (!listIn) assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
       } else {
         const sampleCount = b.sampleRows.length;
-        const reachable = b.hasMore ? Math.max(1, Math.min(b.rowsPerPage * 2, 20)) : Math.max(1, sampleCount);
+        const reachable = b.hasMore && !b.counted ? Math.max(1, Math.min(b.rowsPerPage * 2, 20)) : Math.max(1, sampleCount);
         planned = Math.max(1, Math.min(MAX_STEP_ITEMS, reachable));
         if (!listIn) assumptions.push(`لم تحدد عدد ${stageUnitAr}، فاخترنا ما يمكن تسليمه فعليًا بحسب العينة المتاحة: نحو ${toArabicDigits(planned)}؛ يمكنك تعديله قبل الموافقة.`);
       }
@@ -4882,10 +5062,13 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
     }
     plannedOf.set(s.key, planned);
     // THE REAL SAMPLE IS SMALL (live X, 15 Nov 2026: the account's precise searches gave 0 and 2 for a request of 400): said before approval, with the honest consequence; the customer pays only for what is delivered
-    if (!listInput && !s.parent && !b.hasMore && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
+    // pages that were not read are said before approval: no "this is all", and no silent promise of the full count
+    if (!listInput && !s.parent && (b.unread || (b.counted && b.hasMore && ((b.pagesRead ?? 1) < 2 || b.timelineAcceptedCount !== undefined))) && b.sampleRows.length < planned) notes.push(`${stageUnitAr}: قرأنا جزءًا من المصدر فقط، وما بعده لم نتأكد منه، فقد يصلك أقل من ${toArabicDigits(planned)}، ولن تدفع إلا مقابل ما يُسلَّم.`);
+    if (!listInput && !s.parent && !b.hasMore && !b.unread && b.rowsPerPage < Math.min(planned, 20)) notes.push(`${stageUnitAr}: الصفحة الأولى من المصدر أعطتنا ${toArabicDigits(b.rowsPerPage)} فقط، فالمتاح غالبًا أقل بكثير من ${toArabicDigits(planned)}.${b.option.more.length > 0 || b.second || (b.webFallbacks?.length ?? 0) > 0 ? " نكمل البحث بصيغ أخرى ومن مصادر أخرى" : " والمصدر لا يعرض أكثر من ذلك"}، ولن تدفع إلا مقابل ما يُسلَّم.`);
     // DT-20261209-card-honesty (b): only the conditions this step carries (the model's list is its own claim)
     const askedGap = askedNotCarried(b.option.notCarried, s);
-    if (askedGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${askedGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
+    const visibleGap = s.places?.length ? askedGap.filter((c) => c !== "country") : askedGap;
+    if (visibleGap.length > 0) notes.push(`${stageUnitAr}: المصدر لا يتيح التصفية حسب ${visibleGap.map((c) => CONDITION_AR[c]).join(" ولا ")}، فقد تصلك نتائج من خارجها. لو ده مهم لك، اضغط «عدّل الطلب».`);
     // A7: the ONE honest line of a stage whose source does not carry the kind of value the customer asked for (shown on the card before approval, once)
     const contactStep = b.unmetContactAr != null ? b : measured;
     const unmetLine = contactStep.unmetContactAr;
@@ -4965,7 +5148,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       engine: {
         endpoint_id: b.option.endpoint.id, params: listIn && listInput ? withListItems(b.option.params, listIn.param, listIn.items, planned) : b.option.params, cursor_param: b.option.cursor, map_code: b.mapCode, map_file_id: "page",
         ...(listInput ? { list_input: listInput } : {}),
-        mapped_keys: keysOfRows(b.sampleRows),
+        mapped_keys: stageMappedKeysOf(b),
         // D-0532 amend (gate: treg-company-admission D-0514): the FUNDED route binds its place through its own proven filter (allowFundedPlace), never through the trusted record: no place_keys there
         ...(s.country && options?.funded !== true ? { place_keys: [...(b.placeKeys ?? [])] } : {}),
         parent_binding: b.option.parent ? { param: b.option.parent.param, from: b.option.parent.from } : null, built_by: "code",
@@ -4981,7 +5164,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
       { period: s.period, language: s.language ?? null, country: s.country ?? null, exclude: s.exclude ?? [] },
       recipes,
       { columns: b.columns, textColumns: relevance?.text_columns, isChild: Boolean(s.parent), unitAr: stageUnitAr },
-      keysOfRows(b.sampleRows),
+      stageMappedKeysOf(b),
       { allowFundedPlace: options?.allowFundedPlace },
     );
     constraintsByStage[s.key] = cc.constraints;
@@ -5068,7 +5251,7 @@ export function assemblePlan(u: Understanding, steps: ReadonlyArray<BuiltStep>, 
             key: s.key, platform: s.platform, capability: s.capability,
             ...(b ? { displaySource: { platform: b.option.endpoint.platform, capability: b.option.endpoint.capability ?? null, endpointId: b.option.endpoint.id } } : {}),
             source: s.source, topic: s.topic, period: s.period, terms: s.search_terms,
-            language: s.language ?? null, country: s.country ?? null, exclude: s.exclude ?? [],
+            language: s.language ?? null, country: s.country ?? null, ...(s.places?.length ? { places: s.places.map((p) => ({ ...p })) } : {}), exclude: s.exclude ?? [],
           };
         }),
       },
