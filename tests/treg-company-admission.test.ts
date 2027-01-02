@@ -2716,3 +2716,71 @@ describe("DT-20270102-company-city-loss: a paid company search names no city, an
     expect(lines).not.toContain(FUNDED_NO_PLACE_AR);
   });
 });
+
+// ---- a paid company card whose stored schedule does not match it (DT-20270102-paid-card-edit) ----
+import { FUNDED_SCOPE_REFUSED, fundedPlanScope } from "../src/lib/agentMission/fundedScope";
+import { paramsSignature } from "../agent/src/gateway";
+import { INTERNAL_FAILURE_AR } from "../agent/src/runMission";
+
+describe("a paid company card edited before approval: the worker", () => {
+  it.each([["the worker settles it", false], ["the worker stops after settling and resumes", true]] as const)(
+    "a card approved with no matching schedule says it is our fault, charges nothing and sends nothing: %s", async (_case, crash) => {
+      const world = await plan({ rows: 25 });
+      const changed = structuredClone(world.mission().plan!);
+      changed.stages[0].columns = changed.stages[0].columns.slice(0, 1);
+      await world.store.updateMission(world.id, { plan: changed });
+      const notices: Array<{ kind: string; facts: { cause?: string } }> = [];
+      world.deps.notify = async (n) => { notices.push(n as never); };
+      const { claimed } = await approve(world);
+      const before = world.paid().length;
+      if (crash) {
+        const update = world.store.updateMission;
+        world.store.updateMission = async (id, patch) => { if (patch.status === "failed") { world.store.updateMission = update; throw new Error("worker stopped before the mission was updated"); } return update(id, patch); };
+        await expect(runExecution(world.deps, claimed)).rejects.toThrow("worker stopped");
+      }
+      await runExecution(world.deps, claimed);
+      expect(world.mission()).toMatchObject({ status: "failed", error: FUNDED_SCOPE_REFUSED, summary_ar: INTERNAL_FAILURE_AR });
+      expect(world.mission().charged_points ?? 0).toBe(0);
+      expect(charges(world)).toHaveLength(0);
+      expect(releases(world).map((row) => row.delta)).toEqual([claimed.reserved_points]);
+      expect(world.paid()).toHaveLength(before);
+      expect(notices.map((n) => [n.kind, n.facts.cause])).toEqual([["failed", "internal"]]);
+    });
+
+  it.each([["the worker settles it", false], ["the worker stops after settling and resumes", true]] as const)(
+    "rows already delivered and charged are never called a failure when the stored schedule cannot be read on a restart: %s", async (_case, crash) => {
+      const world = await plan({ rows: 25 });
+      const notices: Array<{ kind: string; facts: { cause?: string; delivered?: number } }> = [];
+      world.deps.notify = async (n) => { notices.push(n as never); };
+      const { claimed } = await approve(world);
+      world.setPager((params) => page(Array.from({ length: Number(params.limit) }, (_, i) => company(Number(params.offset ?? 0) + i)), true, Number(params.offset ?? 0) + Number(params.limit)));
+      const append = world.store.addCall;
+      let calls = 0;
+      world.store.addCall = async (row) => { if (row.phase === "execution" && ++calls === 2) throw new Error("worker stopped after the first page"); await append(row); };
+      await expect(runExecution(world.deps, claimed)).rejects.toThrow("worker stopped after the first page");
+      world.store.addCall = append;
+      const before = world.paid().length;
+      const read = world.store.getFile;
+      world.store.getFile = async (id, path) => { if (path.startsWith("state/funded-plan/")) throw new Error("storage unavailable"); return read(id, path); };
+      if (crash) {
+        const update = world.store.updateMission;
+        world.store.updateMission = async (id, patch) => { if (patch.status === "completed" || patch.status === "failed") { world.store.updateMission = update; throw new Error("worker stopped before the mission was updated"); } return update(id, patch); };
+        await expect(runExecution(world.deps, claimed)).rejects.toThrow("worker stopped before");
+      }
+      await runExecution(world.deps, claimed);
+      expect(world.mission()).toMatchObject({ status: "completed", delivered_units: 10, error: FUNDED_SCOPE_REFUSED });
+      expect(world.mission().summary_ar).not.toBe(INTERNAL_FAILURE_AR);
+      expect(charges(world)).toHaveLength(1);
+      expect(world.mission().charged_points).toBe(-charges(world)[0].delta);
+      expect(releases(world)).toHaveLength(1);
+      expect(world.paid()).toHaveLength(before);
+      expect(notices.map((n) => [n.kind, n.facts.cause, n.facts.delivered])).toEqual([["partial", undefined, 10]]);
+    });
+
+  it("the shared digest is the signature the worker stored at planning", async () => {
+    const world = await plan({ rows: 25 });
+    const p = world.mission().plan!;
+    expect(fundedPlanScope(p, USER_ID)).toBe(paramsSignature({ userId: USER_ID, stages: p.stages.map(({ key, endpoint_id, planned_rows, parent_key, deliver, columns, filters, engine, max_pages }) =>
+      ({ key, endpoint_id, planned_rows, parent_key, deliver, columns, filters, engine, max_pages })), unit: p.price.unitPricePoints, reserve: p.price.reservePoints }));
+  });
+});

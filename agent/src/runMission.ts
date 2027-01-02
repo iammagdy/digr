@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { getValidatedAdditions } from "../../src/lib/treg/blockList";
 import { isCompanyStage } from "../../src/lib/agentMission/entities";
+import { FUNDED_PLAN_PATH, FUNDED_SCOPE_REFUSED, fundedPlanScope } from "../../src/lib/agentMission/fundedScope";
 import { getBalance } from "../../src/lib/supabase/ledger";
 import { createJobCallBudget } from "../../src/lib/server/callBudget";
 import { stage2Enabled } from "../../src/lib/agentMission/stage2/flags";
@@ -47,7 +48,7 @@ import { holdValueUsd } from "../../src/lib/server/callBudget";
 import { AcceptedCompanies, COMPANY_UNCERTAIN_KEY, qualityResultLineAr, storedCompanyEvidence } from "../../src/lib/agentMission/companyQuality";
 import { executionPageReuse } from "./pageReuse";
 import type { ModelDriver } from "./driver";
-import { createGateway, paramsSignature, readFundedExposure, recordPhaseSpendClaim, recordPhaseSpendReceipt, tregCallBoundOf, type FundedSchedule, type GatewayCallResult, type PhaseSpendClaim } from "./gateway";
+import { createGateway, readFundedExposure, recordPhaseSpendClaim, recordPhaseSpendReceipt, tregCallBoundOf, type FundedSchedule, type GatewayCallResult, type PhaseSpendClaim } from "./gateway";
 import { ceilToMicroUsd } from "../../src/lib/server/spendGate/bounds";
 import { createWebGateway, type ProviderKeyFn, type WebCallResult } from "./webGateway";
 import type { WorkerSpendGate } from "./spendGateWiring";
@@ -1128,13 +1129,6 @@ export async function phaseProviderExposure(
       };
     },
   };
-}
-
-const FUNDED_PLAN_PATH = "state/funded-plan";
-function fundedPlanScope(plan: PricedPlan, userId: string): string {
-  return paramsSignature({ userId, stages: plan.stages.map(({ key, endpoint_id, planned_rows, parent_key, deliver, columns, filters, engine, max_pages }) =>
-    ({ key, endpoint_id, planned_rows, parent_key, deliver, columns, filters, engine, max_pages })),
-    unit: plan.price.unitPricePoints, reserve: plan.price.reservePoints });
 }
 
 function ordinaryCatalog(catalog: TregCatalog): TregCatalog {
@@ -2456,7 +2450,7 @@ export async function runExecution(deps: RunnerDeps, mission: MissionRecord): Pr
     } else {
       await settleExecution(deps, mission, plan, reserve, {
         llm: Number(mission.execution_llm_usd ?? 0), executionTregUsd: Number(mission.execution_treg_usd ?? 0),
-        summary: null, outputError: "admin: funded_scope_unavailable",
+        summary: null, outputError: FUNDED_SCOPE_REFUSED,
       });
       return;
     }
@@ -2791,7 +2785,8 @@ async function acknowledgeDelivery(deps: RunnerDeps, mission: MissionRecord, pla
   const top = topLevelFactsOf(plan, receipt.counts ?? {});
   const partial = physical > 0 && physical - top.repliesDelivered < requestedRowsOf(plan) - top.repliesPlanned;
   const partialMessage = "تم تسليم مهمتك بعدد أقل من المطلوب";
-  const message = releasedWithoutSnapshot
+  const scheduleRefused = physical <= 0 && receipt.notes?.outputError === FUNDED_SCOPE_REFUSED;
+  const message = scheduleRefused ? INTERNAL_FAILURE_AR : releasedWithoutSnapshot
     ? "تعذّر إكمال المهمة؛ رجع لمحفظتك كاملًا ولم يُخصم أي رصيد."
     : partial ? `${partialMessage}.` : physical > 0 ? "اكتملت المهمة." : "لم يُسلَّم أي شيء.";
   await ensureOwned(deps, mission.id);
@@ -2800,7 +2795,7 @@ async function acknowledgeDelivery(deps: RunnerDeps, mission: MissionRecord, pla
     : null;
   const free = freeRerun !== null && freeRerun.status !== "not_free" && freeRerun.status !== "failed";
   await store.updateMission(mission.id, {
-    status: releasedWithoutSnapshot ? "failed" : physical > 0 ? "completed" : "unserved",
+    status: releasedWithoutSnapshot || scheduleRefused ? "failed" : physical > 0 ? "completed" : "unserved",
     delivered_units: physical, charged_points: receipt.charged_credits,
     files: receipt.files?.length ? receipt.files : null, summary_ar: message,
     ...(receipt.notes ? {
@@ -2815,11 +2810,11 @@ async function acknowledgeDelivery(deps: RunnerDeps, mission: MissionRecord, pla
     delivered: physical, charged_points: receipt.charged_credits,
     ...Object.fromEntries(plan.stages.map((stage, i) => [`stage_${i + 1}_rows`, receipt.counts?.[stage.key] ?? 0])),
   } });
-  const noticeKind = releasedWithoutSnapshot ? "failed" : physical <= 0 ? "unserved" : partial ? "partial" : "completed";
+  const noticeKind = releasedWithoutSnapshot || scheduleRefused ? "failed" : physical <= 0 ? "unserved" : partial ? "partial" : "completed";
   await tell(deps, mission, mission.job_id, noticeKind, {
     delivered: physical, planned: plan.price.deliveredRows, chargedPoints: receipt.charged_credits,
     releasedPoints: receipt.refunded_credits, reservedPoints: reserve, noun: itemNounOfPlan(plan).singular, hasJob: true,
-    ...(free ? { free: true } : {}), ...(partial ? { shortfallClauseAr: partialMessage } : {}),
+    ...(free ? { free: true } : {}), ...(scheduleRefused ? { cause: "internal" as const } : {}), ...(partial ? { shortfallClauseAr: partialMessage } : {}),
   });
   if (receipt.csv_path && physical > 0) await storeFirstVersion({ store, log: deps.log }, { missionId: mission.id, userId: mission.user_id });
 }
@@ -2924,7 +2919,9 @@ async function settleExecution(deps: RunnerDeps, mission: MissionRecord, plan: P
   // source serves the request). Failed, flagged for the admin with the first words of the unusable answer, told to the customer as ours; the hold is released whole as for any zero delivery.
   const reviewFailedOurs = !internalStage && delivered <= 0 && checked.stop === "failed" && checked.pending > 0;
   if (reviewFailedOurs) flags.push("review_failed");
-  const ourFailure = Boolean(internalStage) || reviewFailedOurs;
+  // the paid card and its stored schedule do not match: our fault, said as it is, never «the source gave nothing»
+  const scheduleRefused = delivered <= 0 && a.outputError === FUNDED_SCOPE_REFUSED;
+  const ourFailure = Boolean(internalStage) || reviewFailedOurs || scheduleRefused;
   const note = a.summary && !HAS_NUMBER.test(a.summary) ? a.summary.trim() : "";
   const shortStage = plan.stages.find((s) => s.deliver && s.replies_of === undefined && snap.counts(s.key).accepted < s.planned_rows);
   // the reason is about the stage that fell short: the language rule only ever applies to a stage of top-level items (a child stage is delivered raw), and a child stage that fell short while its parents were read says so
@@ -2989,7 +2986,7 @@ async function settleExecution(deps: RunnerDeps, mission: MissionRecord, plan: P
   await ensureOwned(deps, mission.id);
   await store.updateMission(mission.id, {
     status: ourFailure ? "failed" : delivered > 0 ? "completed" : "unserved", delivered_units: delivered, ...(hadOpenReplies ? { plan_public: customerPlanView(plan) as any } : {}), charged_points: settled.chargedPoints, summary_ar: summary || null, files: files.length ? files : null,
-    execution_llm_usd: Number(llm.toFixed(6)), execution_treg_usd: Number(a.executionTregUsd.toFixed(6)), error: ourFailure ? adminFlag : a.outputError ?? adminFlag, ...clear,
+    execution_llm_usd: Number(llm.toFixed(6)), execution_treg_usd: Number(a.executionTregUsd.toFixed(6)), error: ourFailure ? adminFlag ?? a.outputError : a.outputError ?? adminFlag, ...clear,
   });
   if (internalStage) await store.addEvent(mission.id, { kind: "call", message_ar: "علامة داخلية للمشرف: أعطى المصدر عناصر ولم يُحفظ أي منها.", counts: { adm_flag: 1, adm_store: 0, adm_file: 0, adm_source_rows: snap.stage(internalStage.key).sourceRows } });
   if (reviewFailedOurs) await store.addEvent(mission.id, { kind: "call", message_ar: "علامة داخلية للمشرف: تعذّرت مراجعة العناصر آليًا فلم يُسلَّم شيء.", counts: { adm_flag: 1, adm_pending: checked.pending, adm_review_failed_calls: checked.failedCalls } });
