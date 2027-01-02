@@ -6,7 +6,8 @@ import { COPY } from "../src/lib/agentMission/gapLines";
 import { loadTregCatalog, type CatalogEndpoint } from "../src/lib/treg/catalog";
 import { pagingAdvanceKey } from "../src/lib/treg/pagingRole";
 import { countedPage } from "../agent/src/llmPlanner/countedPage";
-import { planWithLlm } from "../agent/src/llmPlanner/planner";
+import { planWithLlm, scoutYield } from "../agent/src/llmPlanner/planner";
+import { acceptOf } from "../agent/src/llmPlanner/run";
 
 vi.stubGlobal("fetch", () => { throw new Error("network"); });
 const catalog = loadTregCatalog();
@@ -23,35 +24,45 @@ const tenFor = (pages: number): Rows => (q, p) => (p > pages ? [] : Array.from({
 type Ask = {
   count: number; rows: Rows; wordings?: number; matching?: (title: string) => boolean; scout?: boolean; tools?: typeof catalog;
   steps?: number; step?: Record<string, unknown>; toolId?: string; says?: string; date?: (page: number) => string | undefined;
+  probeTimeoutMs?: number; slowPage2Ms?: number; accept?: (u: any) => boolean;
+  stepAt?: (index: number, baseStep: Record<string, unknown>) => Record<string, unknown>;
+  toolAt?: (index: number, defaultId: string) => string;
   /** An answer in place of the page: the gateway refusing or the provider failing. */
   refuse?: (params: any, sampled: number) => Record<string, unknown> | null;
 };
 async function ask(o: Ask) {
   const n = o.wordings ?? 1;
   // each step has its own search words, so the steps do not share rows
-  const steps = Array.from({ length: o.steps ?? 1 }, (_, s) => ({ key: s === 0 ? "news" : `news${s}`, platform: "google", capability: "google.serp.news", topic: `ذكاء اصطناعي${s ? ` ${s}` : ""}`, source: null, count: { total: o.count, per_parent: null, all: false }, parent: null, deliver: true, title_ar: `أخبار${s ? ` ${s}` : ""}`, search_terms: Array.from({ length: n }, (_, i) => `w${s * n + i}`), period: null, ...o.step }));
+  const steps = Array.from({ length: o.steps ?? 1 }, (_, s) => {
+    const baseStep = { key: s === 0 ? "news" : `news${s}`, platform: "google", capability: "google.serp.news", topic: `ذكاء اصطناعي${s ? ` ${s}` : ""}`, source: null, count: { total: o.count, per_parent: null, all: false }, parent: null, deliver: true, title_ar: `أخبار${s ? ` ${s}` : ""}`, search_terms: Array.from({ length: n }, (_, i) => `w${s * n + i}`), period: null, ...o.step };
+    return o.stepAt ? o.stepAt(s, baseStep) : baseStep;
+  });
   const sent: string[] = [];
   let sampled = 0;
   let refused = 0;
   let chosen = 0;
   const pages = new Map<string, unknown>();
-  const probe = vi.fn(async (_id: string, p: any) => {
+  const probe = vi.fn(async (id: string, p: any) => {
     sent.push(`${p.q ?? "w0"}:${p.page ?? 1}`);
+    if (o.slowPage2Ms && p.page === 2) await new Promise((r) => setTimeout(r, o.slowPage2Ms));
     const other = o.refuse?.(p, sampled);
     if (other) { refused += 1; return other; }
     const titles = o.rows(p.q ?? "w0", p.page ?? 1);
     if (titles.length > 0) sampled += 1;
     const call_id = `c${sent.length}`;
     const d = o.date?.(p.page ?? 1);
-    pages.set(call_id, { news: titles.map((t) => ({ title: t, link: `https://a.example/${encodeURIComponent(t)}`, snippet: t, source: "x", ...(d ? { published_at: d } : {}) })) });
+    const listKey = id.includes("images") ? "images" : "news";
+    pages.set(call_id, { [listKey]: titles.map((t) => ({ title: t, link: `https://a.example/${encodeURIComponent(t)}`, snippet: t, source: "x", ...(d ? { published_at: d } : {}) })) });
     return { ok: true, http_status: 200, rows_in_page: titles.length, call_id, has_more: null, next_cursor: null, charge_usd: 0.001 };
   });
   const model = vi.fn(async ({ tool, user }: any) => {
     if (tool.name === "request_plan") return { input: { decision: "plan", understanding_ar: "أخبار", steps } };
     if (tool.name === "tool_choice") {
-      const words = steps[Math.min(chosen++, steps.length - 1)].search_terms;
+      const idx = Math.min(chosen++, steps.length - 1);
+      const words = steps[idx].search_terms as string[];
       const params = o.toolId ? [{ profile: "someone" }] : words.map((q) => ({ q, num: 100 }));
-      return { input: { options: [{ endpoint_id: o.toolId ?? NEWS, params_json: JSON.stringify(params[0]), more_params_json: params.slice(1).map((x) => JSON.stringify(x)) }] } };
+      const endpointId = o.toolAt ? o.toolAt(idx, o.toolId ?? NEWS) : (o.toolId ?? NEWS);
+      return { input: { options: [{ endpoint_id: endpointId, params_json: JSON.stringify(params[0]), more_params_json: params.slice(1).map((x) => JSON.stringify(x)) }] } };
     }
     if (o.says && String(tool.description).startsWith("What the real search found")) return { input: { message_ar: o.says, options: [] } };
     if (tool.name === "field_map") return { input: { fields: { id: ["link"], title: ["title"], link: ["link"], ...(o.date ? { posted_at: ["published_at"] } : {}) }, extra: [] } };
@@ -61,7 +72,7 @@ async function ask(o: Ask) {
     }
     return null;
   });
-  const res: any = await planWithLlm({ words: ["أخبار الذكاء الاصطناعي"], request: "", scoutAllowed: o.scout ?? true }, { model, catalog: o.tools ?? catalog, access: null, today: "2027-01-02", log: () => undefined, probe, readPage: async (id: string) => pages.get(id) } as any);
+  const res: any = await planWithLlm({ words: ["أخبار الذكاء الاصطناعي"], request: "", scoutAllowed: o.scout ?? true }, { model, catalog: o.tools ?? catalog, access: null, today: "2027-01-02", ...(o.accept ? { accept: o.accept } : {}), ...(o.probeTimeoutMs !== undefined ? { probeTimeoutMs: o.probeTimeoutMs } : {}), log: () => undefined, probe, readPage: async (id: string) => pages.get(id) } as any);
   const text = JSON.stringify([res.plan?.notes_ar ?? null, res.question_ar ?? null]);
   return { res, sent, refused, text, planned: res.plan?.stages[0]?.planned_rows as number | undefined, price: res.plan?.price };
 }
@@ -245,5 +256,122 @@ describe("DT-20270102 Point 5 edge case 1: period promise follows the on-topic p
     const stage = r.res.plan.stages[0];
     expect(r.res.plan.notes_ar).not.toContain(COPY.GAP_NONE_DATE);
     expect((stage.filters ?? []).some((f: { kind: string }) => f.kind === "period")).toBe(true);
+  });
+});
+
+describe("DT-20270102 PR 1001 fix: per-endpoint laterSteps, failed counted-page stop, and scoutYield timeout", () => {
+  const IMAGES = "serper.google.serp.images";
+  const accept = acceptOf(catalog, null);
+
+  it.each([
+    { id: "F1", steps: 4, wordings: 3, count: 30 },
+    { id: "F2", steps: 5, wordings: 2, count: 20 },
+  ])("$id: $steps cross-platform image steps ($wordings wordings, $count asked) share one image tool without refusals or unserved steps", async ({ steps, wordings, count }) => {
+    const r = await ask({
+      count,
+      steps,
+      wordings,
+      rows: tenFor(12),
+      matching: (t) => t.includes("@p1#"),
+      accept,
+      stepAt: (i, st) => ({
+        ...st,
+        platform: i === 0 ? "google" : "bing",
+        capability: i === 0 ? "google.serp.images" : "bing.serp.images",
+        title_ar: `صور${i ? ` ${i}` : ""}`,
+      }),
+      toolAt: () => IMAGES,
+      refuse: (_p, sampled) => (sampled >= 12 ? { ok: false, refused: "repeat_sample" } : null),
+    });
+    expect(r.res.kind).toBe("plan");
+    expect(r.res.plan.stages).toHaveLength(steps);
+    expect(r.res.plan.unserved_steps ?? []).toHaveLength(0);
+    expect(r.refused).toBe(0);
+  });
+
+  it("F3: page 2 answers 400 -> page 2 is asked once, card says only part was read once, plan keeps asked count", async () => {
+    const r = await ask({
+      count: 100,
+      rows: tenFor(2),
+      refuse: (p) => (p.page === 2 ? { ok: false, http_status: 400 } : null),
+    });
+    expect(r.sent).toEqual(["w0:1", "w0:2"]);
+    expect(r.res.kind).toBe("plan");
+    expect(r.planned).toBe(100);
+    expect(times(r.text, READ_IN_PART)).toBe(1);
+  });
+
+  it("F4: page 2 slower than probeTimeoutMs (20 ms vs 180 ms) -> calls are exactly w0:1, w0:2", async () => {
+    const r = await ask({
+      count: 100,
+      rows: tenFor(2),
+      probeTimeoutMs: 20,
+      slowPage2Ms: 180,
+    });
+    expect(r.sent).toEqual(["w0:1", "w0:2"]);
+    expect(r.res.kind).toBe("plan");
+    expect(r.planned).toBe(100);
+    expect(times(r.text, READ_IN_PART)).toBe(1);
+  });
+
+  it("F6: scoutYield called directly on a counted page that hangs respects probeTimeoutMs (20 ms)", async () => {
+    vi.useFakeTimers();
+    try {
+      let returned = false;
+      let called = 0;
+      const endpoint = ep(NEWS);
+      const outcome = scoutYield(
+        {
+          option: { endpoint, params: { q: "abc" }, cursor: "page", more: [], parent: null, notCarried: [] },
+          mapCode: "return [];",
+          firstRows: [{ id: "1" }],
+          hasMore: true,
+          nextCursor: "2",
+          counted: true,
+          requested: 100,
+        },
+        {
+          catalog,
+          probeTimeoutMs: 20,
+          probe: async () => {
+            called += 1;
+            await new Promise((r) => setTimeout(r, 180));
+            return { ok: false, http_status: 400 } as never;
+          },
+          readPage: async () => null,
+        } as never,
+      ).then((res) => {
+        returned = true;
+        return res;
+      });
+
+      await vi.advanceTimersByTimeAsync(25);
+      const metTimeout = returned;
+      await vi.advanceTimersByTimeAsync(180);
+      const out = await outcome;
+      expect([metTimeout, called, out.exhausted]).toEqual([true, 1, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("Stays: later steps on tools this step does not use do not stop its counted pages (w0:2 is still asked)", async () => {
+    const r = await ask({
+      count: 30,
+      steps: 4,
+      wordings: 1,
+      rows: tenFor(12),
+      matching: (t) => t.includes("@p1#"),
+      accept,
+      stepAt: (i, st) => ({
+        ...st,
+        platform: i === 0 ? "bing" : "google",
+        capability: i === 0 ? "bing.serp.images" : "google.serp.news",
+      }),
+      toolAt: (i) => (i === 0 ? IMAGES : NEWS),
+    });
+    expect(r.sent).toContain("w0:2");
+    expect(r.res.kind).toBe("plan");
+    expect(r.res.plan.stages).toHaveLength(4);
   });
 });

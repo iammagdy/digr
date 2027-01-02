@@ -603,6 +603,263 @@ describe("DT-20270102-undated-sources Part 1 (T1-T4)", () => {
     expect(r.plan.compiled?.conditions?.period).toBe(false);
     expect(r.plan.notes_ar).toContain(COPY.GAP_NONE_DATE);
   });
+
+  it("F5: T4(a) snapshot after JSON round-trip with ownDateKeys deleted still drops period filter and passes first undated row", async () => {
+    const pages = new Map<string, unknown>();
+    let n = 0;
+
+    const turn1Model = makeModel({
+      request_plan: [{
+        decision: "plan",
+        understanding_ar: "جمع ٥٠ خبرًا عن الطاقة خلال آخر شهر.",
+        assumptions_ar: [],
+        steps: [{
+          key: "news",
+          title_ar: "الأخبار",
+          platform: "google",
+          capability: "google.serp.news",
+          parent: null,
+          deliver: true,
+          count: { total: 50, per_parent: null, all: false },
+          source: null,
+          topic: "الطاقة",
+          search_terms: ["الطاقة"],
+          period: PERIOD,
+        }],
+      }],
+      tool_choice: [{
+        options: [
+          { endpoint_id: SERPER_NEWS, params_json: JSON.stringify({ q: "الطاقة", num: 10 }) },
+          { endpoint_id: SEARCH1_NEWS, params_json: JSON.stringify({ query: "الطاقة" }) },
+        ],
+      }],
+      field_map: [
+        { fields: { id: ["url"], title: ["title"], link: ["url"] }, extra: [] },
+        { fields: { id: ["url"], title: ["title"], link: ["url"], posted_at: ["published_at"] }, extra: [] },
+      ],
+      judge_sample: [
+        { matching_indices: [0, 1] },
+        { matching_indices: [0, 1] },
+      ],
+      scout_report: [{
+        message_ar: "وجدنا ٤ أخبار فقط عن الطاقة في مواقع الأخبار.",
+        options: [{ kind: "take_found", stem_ar: "سلّمني الموجود فقط" }],
+      }],
+    });
+
+    const t1 = await planWithLlm(
+      { words: ["عايز ٥٠ خبر عن الطاقة خلال آخر شهر"], request: "", scoutAllowed: true },
+      {
+        model: turn1Model,
+        catalog,
+        access: null,
+        today: TODAY,
+        probe: async (id) => {
+          n += 1;
+          const call_id = `f5_${n}`;
+          if (id === SERPER_NEWS) {
+            pages.set(call_id, {
+              news: [
+                { title: "طاقة بلا تاريخ ١", url: "https://ex.test/f5/1" },
+                { title: "طاقة بلا تاريخ ٢", url: "https://ex.test/f5/2" },
+              ],
+            });
+            return { ok: true, call_id, http_status: 200, rows_in_page: 2, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: call_id };
+          }
+          pages.set(call_id, {
+            results: [
+              { title: "طاقة ثانية ١", url: "https://ex.test/f5/3", published_at: "2026-12-20T00:00:00Z" },
+              { title: "طاقة ثانية ٢", url: "https://ex.test/f5/4", published_at: "2026-12-21T00:00:00Z" },
+            ],
+          });
+          return { ok: true, call_id, http_status: 200, rows_in_page: 2, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: call_id };
+        },
+        readPage: async (id) => pages.get(id) ?? null,
+      },
+    );
+
+    expect(t1.kind).toBe("question");
+    if (t1.kind !== "question") return;
+    const snap = JSON.parse(JSON.stringify(t1.scoutSnapshot)) as Array<PriorScoutStepSnapshot & { ownDateKeys?: string[] }>;
+    delete snap[0]!.ownDateKeys;
+
+    const turn2Model = makeModel({
+      request_plan: [{
+        decision: "plan",
+        accepts_available: true,
+        understanding_ar: "تسليم الموجود من أخبار الطاقة.",
+        assumptions_ar: [],
+        steps: [{
+          key: "news",
+          title_ar: "الأخبار",
+          platform: "google",
+          capability: "google.serp.news",
+          parent: null,
+          deliver: true,
+          count: { total: 50, per_parent: null, all: false },
+          source: null,
+          topic: "الطاقة",
+          search_terms: ["الطاقة"],
+          period: PERIOD,
+        }],
+      }],
+    });
+
+    const t2 = await planWithLlm(
+      {
+        words: ["عايز ٥٠ خبر عن الطاقة خلال آخر شهر", "سلّمني الموجود فقط"],
+        request: "",
+        priorScout: snap,
+      },
+      {
+        model: turn2Model,
+        catalog,
+        access: null,
+        today: TODAY,
+        probe: async () => { throw new Error("unexpected probe on Turn 2 snapshot restore"); },
+        readPage: async () => null,
+      },
+    );
+
+    expect(t2.kind).toBe("plan");
+    if (t2.kind !== "plan") return;
+    const stage = stepOf(t2.plan);
+    expect(stage.planned_rows).toBe(4);
+    expect(mappedKeysOf(t2.plan)).not.toContain("posted_at");
+    expect((stage.filters ?? []).some((f) => f.kind === "period")).toBe(false);
+    expect(t2.plan.notes_ar).toContain(COPY.GAP_NONE_DATE);
+    expect(filterVerdict(stage.filters, snap[0]!.sampleRows[0]!, { textKey: "title", now: NOW_MS, cairoDays: true })).toBeNull();
+  });
+
+  it("Stays: old snapshot without ownDateKeys where posted_at IS in columns and rows have readable dates keeps the period filter", async () => {
+    const pages = new Map<string, unknown>();
+    let n = 0;
+
+    const turn1Model = makeModel({
+      request_plan: [{
+        decision: "plan",
+        understanding_ar: "جمع ٥٠ خبرًا عن الطاقة خلال آخر شهر.",
+        assumptions_ar: [],
+        steps: [{
+          key: "news",
+          title_ar: "الأخبار",
+          platform: "google",
+          capability: "google.serp.news",
+          parent: null,
+          deliver: true,
+          count: { total: 50, per_parent: null, all: false },
+          source: null,
+          topic: "الطاقة",
+          search_terms: ["الطاقة"],
+          period: PERIOD,
+        }],
+      }],
+      tool_choice: [{
+        options: [
+          { endpoint_id: SERPER_NEWS, params_json: JSON.stringify({ q: "الطاقة", num: 10 }) },
+          { endpoint_id: SEARCH1_NEWS, params_json: JSON.stringify({ query: "الطاقة" }) },
+        ],
+      }],
+      field_map: [
+        { fields: { id: ["url"], title: ["title"], link: ["url"] }, extra: [] },
+        { fields: { id: ["url"], title: ["title"], link: ["url"], posted_at: ["published_at"] }, extra: [] },
+      ],
+      judge_sample: [
+        { matching_indices: [0, 1] },
+        { matching_indices: [0, 1] },
+      ],
+      scout_report: [{
+        message_ar: "وجدنا ٤ أخبار فقط عن الطاقة في مواقع الأخبار.",
+        options: [{ kind: "take_found", stem_ar: "سلّمني الموجود فقط" }],
+      }],
+    });
+
+    const t1 = await planWithLlm(
+      { words: ["عايز ٥٠ خبر عن الطاقة خلال آخر شهر"], request: "", scoutAllowed: true },
+      {
+        model: turn1Model,
+        catalog,
+        access: null,
+        today: TODAY,
+        probe: async (id) => {
+          n += 1;
+          const call_id = `stays_${n}`;
+          if (id === SERPER_NEWS) {
+            pages.set(call_id, {
+              news: [
+                { title: "طاقة ١", url: "https://ex.test/st/1" },
+                { title: "طاقة ٢", url: "https://ex.test/st/2" },
+              ],
+            });
+            return { ok: true, call_id, http_status: 200, rows_in_page: 2, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: call_id };
+          }
+          pages.set(call_id, {
+            results: [
+              { title: "طاقة ٣", url: "https://ex.test/st/3", published_at: "2026-12-20T00:00:00Z" },
+              { title: "طاقة ٤", url: "https://ex.test/st/4", published_at: "2026-12-21T00:00:00Z" },
+            ],
+          });
+          return { ok: true, call_id, http_status: 200, rows_in_page: 2, has_more: false, next_cursor: null, shape: null, first_rows: [], warnings: [], saved: call_id };
+        },
+        readPage: async (id) => pages.get(id) ?? null,
+      },
+    );
+
+    expect(t1.kind).toBe("question");
+    if (t1.kind !== "question") return;
+    const snap = JSON.parse(JSON.stringify(t1.scoutSnapshot)) as Array<PriorScoutStepSnapshot & { ownDateKeys?: string[] }>;
+    delete snap[0]!.ownDateKeys;
+    snap[0]!.columns.push({ key: "posted_at", title_ar: "تاريخ النشر" });
+    for (const row of snap[0]!.sampleRows) {
+      row.posted_at = "2026-12-20T00:00:00Z";
+    }
+
+    const turn2Model = makeModel({
+      request_plan: [{
+        decision: "plan",
+        accepts_available: true,
+        understanding_ar: "تسليم الموجود من أخبار الطاقة.",
+        assumptions_ar: [],
+        steps: [{
+          key: "news",
+          title_ar: "الأخبار",
+          platform: "google",
+          capability: "google.serp.news",
+          parent: null,
+          deliver: true,
+          count: { total: 50, per_parent: null, all: false },
+          source: null,
+          topic: "الطاقة",
+          search_terms: ["الطاقة"],
+          period: PERIOD,
+        }],
+      }],
+    });
+
+    const t2 = await planWithLlm(
+      {
+        words: ["عايز ٥٠ خبر عن الطاقة خلال آخر شهر", "سلّمني الموجود فقط"],
+        request: "",
+        priorScout: snap,
+      },
+      {
+        model: turn2Model,
+        catalog,
+        access: null,
+        today: TODAY,
+        probe: async () => { throw new Error("unexpected probe on Turn 2 snapshot restore"); },
+        readPage: async () => null,
+      },
+    );
+
+    expect(t2.kind).toBe("plan");
+    if (t2.kind !== "plan") return;
+    const stage = stepOf(t2.plan);
+    expect(stage.planned_rows).toBe(4);
+    expect(mappedKeysOf(t2.plan)).toContain("posted_at");
+    expect((stage.filters ?? []).some((f) => f.kind === "period")).toBe(true);
+    expect(t2.plan.notes_ar).not.toContain(COPY.GAP_NONE_DATE);
+  });
 });
 
 describe("DT-20270102-undated-sources Guards (G1)", () => {
