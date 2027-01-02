@@ -9,6 +9,7 @@ import { holdLimitOf, type HoldLimit } from "./holdLimit";
 import { pointsAr } from "../pointsFormat";
 import { formatAr } from "../arabicDigits";
 import { applyPlanEdits, hasStaleCapNoteAr } from "./planEdit";
+import { fundedScopeWithoutCount, isFundedStage } from "./fundedScope";
 import { repriceStoredPlan } from "./lifecycle";
 import { cutListCopies } from "./listInputs";
 
@@ -165,7 +166,8 @@ function repriceAffordable(plan: PricedPlan, limitPoints: number): PricedPlan | 
 }
 
 function sameStageScope(first: PricedStage, second: PricedStage): boolean {
-  const scopeOf = ({ planned_rows, expected_rows, title_ar, how_ar, ...scope }: PricedStage) => scope;
+  // a paid company stage re-scheduled for the smaller count differs only in what the count decides (page size, pages, cost per row)
+  const scopeOf = ({ planned_rows, expected_rows, title_ar, how_ar, ...scope }: PricedStage) => (isFundedStage(scope) ? fundedScopeWithoutCount<Partial<PricedStage>>(scope) : scope);
   // O-FIBER-NOPLAN PR-2 (MP2e): a customer-list stage's recipe reads its planned count of the list (cutListCopies), so both are compared at the smaller count: the same list, one a prefix of the other
   const rows = Math.min(first.planned_rows, second.planned_rows);
   const [a, b] = cutListCopies([{ ...first, planned_rows: rows }, { ...second, planned_rows: rows }]);
@@ -245,6 +247,8 @@ export function sampleVersionOf(plan: PricedPlan, limitPoints: number): SampleVe
     pin = null;
   }
   const base = stripPin(plan);
+  // a paid company card has no sample: the rest of a sample is searched as a new request without the paid schedule
+  if (base.stages.some(isFundedStage)) return { ok: false, reason: "sample_shape_unsupported" };
   const shape = sampleShapeOf(base);
   if (!shape.ok) return { ok: false, reason: shape.reason };
   if (!pin) {

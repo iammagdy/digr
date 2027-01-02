@@ -18,6 +18,7 @@ import { loadTregCatalog, type TregCatalog } from "../treg/catalog";
 import { costFollowsRows, stageQuoteFloorCostUsd, unitCost } from "../modelPlanner/pricing";
 import { ONE_SHOT_NOTE_MARK, oneShotNoteAr, oneShotSizeOf, sealJobCopies } from "../treg/asyncJobs";
 import { storedPlanReplanReason, ZERO_MATCH_REPLAN_AR } from "./zeroMatch";
+import { fundedCountSchedule, fundedPagesWithin, hasPaidSchedule, type FundedCount } from "./fundedScope";
 
 /**
  * THE CUSTOMER EDITS THE PLAN ITSELF (the card's «عدّل الخطة»), without cancelling and retyping: the number of items, the period, the language, each exclusion the card shows (replies, reposts, accounts, places) on or off, and the main
@@ -183,6 +184,9 @@ function restateCounts(plan: PricedPlan, from: number, to: number): void {
   for (const s of plan.stages) if (s.how_ar) { s.how_ar = restate(s.how_ar); if (stale(s.how_ar)) delete s.how_ar; }
   if (plan.assumptions_ar) plan.assumptions_ar = plan.assumptions_ar.map(restate).filter((a) => !stale(a));
 }
+
+/** A count the paid schedule of this card cannot carry: said at the edit, the card stays as it was. */
+export const FUNDED_COUNT_REFUSED_AR = "لا يمكن تعديل العدد إلى هذا الرقم في هذه الخطة. اكتب طلبك من جديد بالعدد الذي تريده.";
 
 export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditContext = {}): PlanEditResult {
   // DT-20261212 Bushehr PR-1 (D-0574): a stored stage whose sample showed nothing on the subject (0 matching, 0 to review) is never priced by an edit (with or without its measured page): re-plan
@@ -462,6 +466,18 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
     if (endpoint && uc && costFollowsRows(endpoint, uc)) return fail(COUNT_REPLAN_AR);
   }
 
+  // A PAID COMPANY STAGE AT A NEW COUNT follows the planner's own schedule rule (page size, pages, cost per row), so the price and the schedule the worker is given stay one; an unchanged count keeps its stored values
+  const funded = new Map<string, FundedCount>();
+  for (const s of plan.stages) {
+    if (!hasPaidSchedule(s) || rowsAtStart.get(s.key) === s.planned_rows) continue;
+    const count = fundedCountSchedule(String(s.endpoint_id), s.planned_rows, floorCatalog);
+    if (!count) return fail(FUNDED_COUNT_REFUSED_AR);
+    if (count.sizeKey) s.engine = { ...s.engine!, params: { ...s.engine!.params, [count.sizeKey]: count.pageSize } };
+    s.max_pages = count.pages;
+    s.measured_cost_per_row_usd = (count.pages * count.perCallMicros) / 1_000_000 / s.planned_rows;
+    funded.set(s.key, count);
+  }
+
   // 4. PRICED AGAIN BY CODE (the same function that priced the plan; the model has no hand in it)
   const delivered = plan.stages.filter((s) => s.deliver).reduce((n, s) => n + s.planned_rows, 0);
   if (delivered > AGENT_MAX_DELIVERED_ROWS) return fail("العدد أكبر من الحد المسموح لمهمة واحدة.");
@@ -477,6 +493,13 @@ export function applyPlanEdits(planIn: PricedPlan, editsIn: unknown, ctx: EditCo
     }
   }
   plan.price = price;
+  for (const s of plan.stages) {
+    const count = funded.get(s.key);
+    if (!count) continue;
+    const pages = fundedPagesWithin(count, s.planned_rows, price.reservePoints);
+    if (pages === null) return fail(FUNDED_COUNT_REFUSED_AR);
+    s.max_pages = pages;
+  }
   return { ok: true, plan };
 }
 
